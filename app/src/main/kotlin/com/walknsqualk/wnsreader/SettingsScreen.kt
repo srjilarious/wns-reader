@@ -80,6 +80,8 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onDiagnostics: () -> Unit) 
             HorizontalDivider(color = Color.Black)
             AiSettings(prefs)
             HorizontalDivider(color = Color.Black)
+            StudySettings(prefs)
+            HorizontalDivider(color = Color.Black)
             AnkiSettings(prefs)
             HorizontalDivider(color = Color.Black)
             OutlinedButton(onClick = onDiagnostics) { Text("Diagnostics", fontSize = 18.sp) }
@@ -104,6 +106,80 @@ private fun ReadingSettings(prefs: Prefs) {
     Toggle("Outline OCR bubbles on the page", boxes) {
         boxes = it
         prefs.showBubbleBoxes = it
+    }
+}
+
+/**
+ * gw-read's `learn_*` and `study_mode`. The log is reopened on every
+ * change, so a new folder or level takes effect at once.
+ */
+@Composable
+private fun StudySettings(prefs: Prefs) {
+    Section("Study")
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<String?>(null) }
+    fun reopen() {
+        scope.launch {
+            val problem = withContext(Dispatchers.IO) { Learner.reopen(prefs) }
+            status = problem?.let { "Couldn't open the learner log: $it" }
+        }
+    }
+
+    var enabled by remember { mutableStateOf(prefs.learnEnabled) }
+    Toggle("Keep a learner log (lookups, marks, quiz answers, cards, follow-up questions)", enabled) {
+        enabled = it
+        prefs.learnEnabled = it
+        reopen()
+    }
+    if (!enabled) return
+
+    var dir by remember { mutableStateOf(prefs.learnDir) }
+    Field("Log folder (share it with gw-read's learn_dir via Syncthing)", dir, Paths.learnLog.absolutePath) {
+        dir = it
+        prefs.learnDir = it
+        reopen()
+    }
+    var device by remember { mutableStateOf(prefs.learnDevice) }
+    Field("This device's name (events-<name>.jsonl)", device, "") {
+        device = it
+        prefs.learnDevice = it
+        reopen()
+    }
+    var level by remember { mutableStateOf(prefs.learnLevel) }
+    Choice(
+        label = "Starting level: words this common count as known (needs a rank frequency list)",
+        options = listOf("none" to "None", "n5" to "N5", "n4" to "N4", "n3" to "N3", "n2" to "N2", "n1" to "N1"),
+        selected = level,
+        onSelect = {
+            level = it
+            prefs.learnLevel = it
+            reopen()
+        },
+    )
+    var studyMode by remember { mutableStateOf(prefs.studyMode) }
+    Toggle("Open books in study mode (underline new words, quiz before translating)", studyMode) {
+        studyMode = it
+        prefs.studyMode = it
+    }
+    status?.let { Text(it, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+
+    var weak by remember { mutableStateOf<List<String>?>(null) }
+    OutlinedButton(onClick = {
+        scope.launch {
+            weak = withContext(Dispatchers.IO) {
+                runCatching {
+                    val items = NativeCore.weakestStudy(30).getJSONArray("items")
+                    (0 until items.length()).map { i ->
+                        val it = items.getJSONObject(i)
+                        "${it.getString("key")}   looked up ${it.getInt("lookups")}, asked ${it.getInt("explains")}, wrong ${it.getInt("wrong")}, right ${it.getInt("correct")}"
+                    }
+                }.getOrElse { listOf("Couldn't read the log: ${it.message}") }
+            }
+        }
+    }) { Text("Show what's giving trouble", fontSize = 18.sp) }
+    weak?.let { lines ->
+        if (lines.isEmpty()) Text("Nothing giving trouble yet.", fontSize = 16.sp, color = Color.DarkGray)
+        lines.forEach { Text(it, fontSize = 16.sp) }
     }
 }
 

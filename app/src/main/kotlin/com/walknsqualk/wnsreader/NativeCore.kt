@@ -40,6 +40,11 @@ object NativeCore {
     @JvmStatic private external fun aiPrepare(question: ByteArray): ByteArray
     @JvmStatic private external fun aiFinish(reply: ByteArray): ByteArray
     @JvmStatic private external fun cardFields(note: ByteArray): ByteArray
+    @JvmStatic private external fun studyOpen(open: ByteArray): ByteArray
+    @JvmStatic private external fun studyClose()
+    @JvmStatic private external fun studyRecord(event: ByteArray): ByteArray
+    @JvmStatic private external fun studyScan(text: ByteArray): ByteArray
+    @JvmStatic private external fun studyWeakest(n: Int): ByteArray
     @JvmStatic private external fun openAppDatabase(path: ByteArray): ByteArray
     @JvmStatic private external fun listBookmarks(query: ByteArray): ByteArray
     @JvmStatic private external fun saveBookmark(mark: ByteArray): ByteArray
@@ -101,6 +106,20 @@ object NativeCore {
 
     /** See native/src/cards.zig `writeFields`. */
     fun renderCard(note: JSONObject): JSONObject = cardFields(note.toString().utf8()).json().orThrow()
+
+    /** Opens the learner log in [dir] as [device] (native/src/study.zig `writeOpen`). */
+    fun openStudy(dir: String, device: String, level: String): JSONObject =
+        studyOpen(JSONObject().put("dir", dir).put("device", device).put("level", level).toString().utf8()).json().orThrow()
+
+    fun closeStudy() = studyClose()
+
+    /** See native/src/study.zig `writeRecord`. */
+    fun recordStudy(event: JSONObject): JSONObject = studyRecord(event.toString().utf8()).json().orThrow()
+
+    fun scanStudy(text: String): List<StudyToken> = StudyToken.listFrom(studyScan(text.utf8()).json())
+
+    /** The [n] items giving the most trouble (native/src/study.zig `writeWeakest`). */
+    fun weakestStudy(n: Int): JSONObject = studyWeakest(n).json().orThrow()
 
     fun openDatabase(path: String) {
         openAppDatabase(path.utf8()).json().orThrow()

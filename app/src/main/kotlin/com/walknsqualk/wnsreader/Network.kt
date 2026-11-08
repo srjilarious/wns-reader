@@ -17,6 +17,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.security.MessageDigest
@@ -97,8 +98,22 @@ object LocalNetwork {
 
 /** What an AI question came back with. */
 sealed interface AiOutcome {
-    data class Answer(val text: String, val cached: Boolean) : AiOutcome
+    /**
+     * A translation. [chatKey] is where its follow-up conversation is
+     * cached, and [chat] the turns cached there already.
+     */
+    data class Answer(val text: String, val cached: Boolean, val chatKey: String = "", val chat: List<ChatTurn> = emptyList()) : AiOutcome
+
+    /** Study mode's question about the bubble. */
+    data class QuizReady(val quiz: Quiz, val cached: Boolean) : AiOutcome
+
     data class Failure(val message: String) : AiOutcome
+}
+
+/** What a follow-up question came back with. */
+sealed interface ChatOutcome {
+    data class Reply(val turn: ChatTurn) : ChatOutcome
+    data class Failure(val message: String) : ChatOutcome
 }
 
 /** The bubble and its surroundings, as the panel sends them. */
@@ -109,49 +124,149 @@ data class AiQuestion(
     val highlight: String?,
     val title: String?,
     val page: Int?,
+    /** The bubble's OCR block, for the learner log. */
+    val block: Int? = null,
 )
 
 /**
  * Asks the configured provider about a bubble: native/src/assistant.zig
  * builds the request (or answers from the cache), OkHttp sends it, and
- * the Zig side parses and caches the reply.
+ * the Zig side parses and caches the reply. Three kinds of question go
+ * through the one exchange: a translation, study mode's quiz, and a
+ * follow-up about a translation.
  */
 object AiClient {
     suspend fun ask(context: Context, prefs: Prefs, q: AiQuestion, fresh: Boolean = false): AiOutcome {
-        val provider = prefs.provider()
-        val endpoint = prefs.aiEndpoint(provider.id).ifEmpty { provider.endpoint }
-        if (LocalNetwork.needsPermission(context, endpoint)) {
-            return AiOutcome.Failure("$endpoint is on the local network. Allow local network access in Settings.")
+        val question = baseQuestion(prefs, q, "translate", useCache = prefs.aiUseCache && !fresh)
+        q.highlight?.let { question.put("highlight", it) }
+        return when (val ex = exchange(context, prefs, question, finishExtras(q, "translate"))) {
+            is Exchange.Failed -> AiOutcome.Failure(ex.message)
+            is Exchange.Cached -> AiOutcome.Answer(
+                ex.prepared.getString("answer"),
+                cached = true,
+                chatKey = ex.prepared.optString("chat_key"),
+                chat = ChatTurn.listFrom(ex.prepared.optJSONArray("chat")),
+            )
+            is Exchange.Finished -> if (ex.finished.has("answer")) {
+                AiOutcome.Answer(
+                    ex.finished.getString("answer"),
+                    cached = false,
+                    chatKey = ex.prepared.optString("chat_key"),
+                    chat = ChatTurn.listFrom(ex.prepared.optJSONArray("chat")),
+                )
+            } else {
+                AiOutcome.Failure(ex.finished.getString("failure"))
+            }
         }
+    }
+
+    /** Study mode's question. [unfamiliar] are the bubble's new or shaky words, as written. */
+    suspend fun quiz(context: Context, prefs: Prefs, q: AiQuestion, unfamiliar: List<String>, fresh: Boolean = false): AiOutcome {
+        val question = baseQuestion(prefs, q, "quiz", useCache = prefs.aiUseCache && !fresh)
+            .put("level", prefs.learnLevel)
+            .put("unfamiliar", JSONArray(unfamiliar))
+        return when (val ex = exchange(context, prefs, question, finishExtras(q, "quiz"))) {
+            is Exchange.Failed -> AiOutcome.Failure(ex.message)
+            is Exchange.Cached -> AiOutcome.QuizReady(Quiz.from(ex.prepared.getJSONObject("quiz")), cached = true)
+            is Exchange.Finished -> if (ex.finished.has("quiz")) {
+                AiOutcome.QuizReady(Quiz.from(ex.finished.getJSONObject("quiz")), cached = false)
+            } else {
+                AiOutcome.Failure(ex.finished.getString("failure"))
+            }
+        }
+    }
+
+    /**
+     * A follow-up about [translation]. The Zig side appends the reply to
+     * the conversation cached under [chatKey] and logs its points.
+     */
+    suspend fun followUp(
+        context: Context,
+        prefs: Prefs,
+        q: AiQuestion,
+        translation: String,
+        chatKey: String,
+        history: List<ChatTurn>,
+        ask: String,
+    ): ChatOutcome {
+        val question = baseQuestion(prefs, q, "chat", useCache = false)
+            .put("level", prefs.learnLevel)
+            .put("translation", translation)
+            .put("history", JSONArray(history.map { it.toJson() }))
+            .put("question", ask)
+        val extras = finishExtras(q, "chat")
+            .put("question", ask)
+            .put("chat_key", chatKey)
+            .put("text", q.dialog)
+        return when (val ex = exchange(context, prefs, question, extras)) {
+            is Exchange.Failed -> ChatOutcome.Failure(ex.message)
+            // Chat is never answered from the cache.
+            is Exchange.Cached -> ChatOutcome.Failure("Unexpected cached reply")
+            is Exchange.Finished -> if (ex.finished.has("answer")) {
+                ChatOutcome.Reply(ChatTurn(ask, ex.finished.getString("answer"), ChatPoint.listFrom(ex.finished.optJSONArray("points"))))
+            } else {
+                ChatOutcome.Failure(ex.finished.getString("failure"))
+            }
+        }
+    }
+
+    private fun baseQuestion(prefs: Prefs, q: AiQuestion, mode: String, useCache: Boolean): JSONObject {
+        val provider = prefs.provider()
         val question = JSONObject()
+            .put("mode", mode)
             .put("provider", provider.id)
             .put("model", prefs.aiModel(provider.id))
             .put("endpoint", prefs.aiEndpoint(provider.id))
             .put("api_key", prefs.aiKey(provider.id))
             .put("style", prefs.aiStyle)
             .put("dialog", q.dialog)
-            .put("use_cache", prefs.aiUseCache && !fresh)
+            .put("use_cache", useCache)
         if (prefs.aiIncludeNeighbors) {
             q.previous?.let { question.put("previous", it) }
             q.next?.let { question.put("next", it) }
         }
-        q.highlight?.let { question.put("highlight", it) }
         if (prefs.aiIncludeBookInfo) {
             q.title?.let { question.put("title", it) }
             q.page?.let { question.put("page", it) }
         }
+        return question
+    }
 
+    /** What `writeFinish` records beside the answer, besides the reply itself. */
+    private fun finishExtras(q: AiQuestion, mode: String): JSONObject {
+        val extras = JSONObject()
+            .put("mode", mode)
+            .put("title", q.title ?: "")
+            .put("page", q.page ?: 0)
+            .put("highlight", q.highlight ?: "")
+        q.block?.let { extras.put("block", it) }
+        return extras
+    }
+
+    private sealed interface Exchange {
+        data class Cached(val prepared: JSONObject) : Exchange
+        data class Finished(val prepared: JSONObject, val finished: JSONObject) : Exchange
+        data class Failed(val message: String) : Exchange
+    }
+
+    /** Prepare, then (unless the cache answered) send and finish. */
+    private suspend fun exchange(context: Context, prefs: Prefs, question: JSONObject, extras: JSONObject): Exchange {
+        val provider = prefs.provider()
+        val endpoint = prefs.aiEndpoint(provider.id).ifEmpty { provider.endpoint }
+        if (LocalNetwork.needsPermission(context, endpoint)) {
+            return Exchange.Failed("$endpoint is on the local network. Allow local network access in Settings.")
+        }
         val prepared = try {
             NativeCore.prepareQuestion(question)
         } catch (e: NativeException) {
-            return AiOutcome.Failure(
+            return Exchange.Failed(
                 when (e.message) {
                     "MissingApiKey" -> "No API key for ${provider.label}. Add one in Settings."
                     else -> "Couldn't build the request: ${e.message}"
                 },
             )
         }
-        if (prepared.getBoolean("cached")) return AiOutcome.Answer(prepared.getString("answer"), cached = true)
+        if (prepared.getBoolean("cached")) return Exchange.Cached(prepared)
 
         val request = Request.Builder()
             .url(prepared.getString("url"))
@@ -167,25 +282,21 @@ object AiClient {
         val (status, body) = try {
             Network.fetch(request)
         } catch (e: IOException) {
-            return AiOutcome.Failure("Request failed: ${e.message ?: e.javaClass.simpleName}")
+            return Exchange.Failed("Request failed: ${e.message ?: e.javaClass.simpleName}")
         }
 
-        val finished = NativeCore.finishQuestion(
-            JSONObject()
-                .put("provider", provider.id)
-                .put("model", prefs.aiModel(provider.id))
-                .put("status", status)
-                .put("body", body.toString(Charsets.UTF_8))
-                .put("key", prepared.getString("key"))
-                .put("title", q.title ?: "")
-                .put("page", q.page ?: 0)
-                .put("highlight", q.highlight ?: ""),
-        )
-        return if (finished.has("answer")) {
-            AiOutcome.Answer(finished.getString("answer"), cached = false)
-        } else {
-            AiOutcome.Failure(finished.getString("failure"))
+        val reply = extras
+            .put("provider", provider.id)
+            .put("model", prefs.aiModel(provider.id))
+            .put("status", status)
+            .put("body", body.toString(Charsets.UTF_8))
+            .put("key", prepared.getString("key"))
+        val finished = try {
+            NativeCore.finishQuestion(reply)
+        } catch (e: NativeException) {
+            return Exchange.Failed("Couldn't read the reply: ${e.message}")
         }
+        return Exchange.Finished(prepared, finished)
     }
 
     private val JSON = "application/json".toMediaType()

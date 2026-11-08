@@ -263,7 +263,7 @@ test "a real Yomitan dictionary installs and deinflects (opt-in)" {
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     try lib.writeLookup(alloc, "食べなかったです", 0, &out.writer);
-    const parsed = try std.json.parseFromSlice(LookupResult, alloc, out.written(), .{ .ignore_unknown_fields = true });
+    const parsed = try std.json.parseFromSlice(LookupResult, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
     defer parsed.deinit();
     std.debug.print("top hit: {s} ({s}) -- {s}\n", .{ parsed.value.groups[0].term, parsed.value.groups[0].reason orelse "-", parsed.value.groups[0].senses[0].text });
     try std.testing.expectEqualStrings("食べる", parsed.value.groups[0].term);
@@ -304,7 +304,7 @@ test "an AI question goes out as an Anthropic request, and its answer comes back
         body: []const u8 = "",
         answer: []const u8 = "",
     };
-    const req = try std.json.parseFromSlice(Request, alloc, out.written(), .{});
+    const req = try std.json.parseFromSlice(Request, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
     defer req.deinit();
     try std.testing.expect(!req.value.cached);
     try std.testing.expectEqualStrings("https://api.anthropic.com/v1/messages", req.value.url);
@@ -326,10 +326,199 @@ test "an AI question goes out as an Anthropic request, and its answer comes back
 
     out.clearRetainingCapacity();
     try helper.writePrepare(alloc, question, &out.writer);
-    const again = try std.json.parseFromSlice(Request, alloc, out.written(), .{});
+    const again = try std.json.parseFromSlice(Request, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
     defer again.deinit();
     try std.testing.expect(again.value.cached);
     try std.testing.expectEqualStrings("I didn't eat anything today.", again.value.answer);
+}
+
+const study = @import("study.zig");
+const learn = @import("gw_yomi").learn;
+
+/// An Anthropic Messages reply carrying `text`.
+fn anthropicBody(alloc: std.mem.Allocator, text: []const u8) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try std.json.Stringify.value(.{ .type = "message", .role = "assistant", .content = .{.{ .type = "text", .text = text }} }, .{}, &out.writer);
+    return out.toOwnedSlice();
+}
+
+test "a follow-up question is answered, its points logged, and the conversation comes back with the translation" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var scratch: Scratch = .{ .tmp = undefined };
+    try scratch.init();
+    defer scratch.tmp.cleanup();
+    const cache_path = try scratch.join(alloc, "ai-cache.sqlite3");
+    defer alloc.free(cache_path);
+    const learn_dir = try scratch.join(alloc, "learn");
+    defer alloc.free(learn_dir);
+
+    var learner: study.Study = .{ .alloc = alloc, .io = io };
+    defer learner.close();
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try learner.writeOpen(.{ .dir = learn_dir, .device = "tablet", .level = "n4" }, &out.writer);
+
+    var helper: assistant.Assistant = .{ .alloc = alloc, .io = io, .learner = &learner };
+    try helper.openCache(cache_path);
+    defer helper.closeCache();
+
+    const translate: assistant.Question = .{ .provider = "anthropic", .api_key = "sk-test", .dialog = "食べちゃった" };
+    const Prepared = struct { cached: bool, key: []const u8, chat_key: []const u8 = "", chat: []const struct { question: []const u8 } = &.{} };
+    out.clearRetainingCapacity();
+    try helper.writePrepare(alloc, translate, &out.writer);
+    const first = try std.json.parseFromSlice(Prepared, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    defer first.deinit();
+    try std.testing.expectEqual(@as(usize, 64), first.value.chat_key.len);
+    try std.testing.expectEqual(@as(usize, 0), first.value.chat.len);
+
+    // The follow-up goes out with the translation and the question in it.
+    out.clearRetainingCapacity();
+    try helper.writePrepare(alloc, .{
+        .mode = .chat,
+        .provider = "anthropic",
+        .api_key = "sk-test",
+        .dialog = "食べちゃった",
+        .translation = "I ate it all.",
+        .question = "Why ちゃ?",
+    }, &out.writer);
+    const sent = try std.json.parseFromSlice(struct { cached: bool, body: []const u8 }, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    defer sent.deinit();
+    try std.testing.expect(!sent.value.cached);
+    try std.testing.expect(std.mem.indexOf(u8, sent.value.body, "Reader asks: Why ちゃ?") != null);
+
+    const body = try anthropicBody(alloc,
+        \\{"answer":"ちゃう is a casual てしまう.","points":[{"item":"grammar:te-shimau","category":"conjugation","note":"Done, with regret."}]}
+    );
+    defer alloc.free(body);
+    out.clearRetainingCapacity();
+    try helper.writeFinish(alloc, .{
+        .mode = .chat,
+        .provider = "anthropic",
+        .status = 200,
+        .body = body,
+        .key = "",
+        .question = "Why ちゃ?",
+        .chat_key = first.value.chat_key,
+        .title = "Vol 1",
+        .page = 3,
+        .block = 2,
+        .text = "食べちゃった",
+    }, &out.writer);
+    try std.testing.expectEqualStrings(
+        \\{"answer":"ちゃう is a casual てしまう.","points":[{"item":"grammar:te-shimau","category":"conjugation","note":"Done, with regret."}]}
+    , out.written());
+
+    // Logged, and counted like a lookup.
+    learner.mutex.lockUncancelable(io);
+    const state = learner.model.?.get("grammar:te-shimau").?;
+    learner.mutex.unlock(io);
+    try std.testing.expectEqual(@as(u32, 1), state.explains);
+
+    // Reopening the translation brings the conversation back.
+    out.clearRetainingCapacity();
+    try helper.writePrepare(alloc, translate, &out.writer);
+    const again = try std.json.parseFromSlice(Prepared, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    defer again.deinit();
+    try std.testing.expectEqual(@as(usize, 1), again.value.chat.len);
+    try std.testing.expectEqualStrings("Why ちゃ?", again.value.chat[0].question);
+}
+
+test "a study quiz comes back as choices, and is cached only once it parses" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var scratch: Scratch = .{ .tmp = undefined };
+    try scratch.init();
+    defer scratch.tmp.cleanup();
+    const cache_path = try scratch.join(alloc, "ai-cache.sqlite3");
+    defer alloc.free(cache_path);
+
+    var helper: assistant.Assistant = .{ .alloc = alloc, .io = io };
+    try helper.openCache(cache_path);
+    defer helper.closeCache();
+
+    const q: assistant.Question = .{ .mode = .quiz, .provider = "anthropic", .api_key = "sk-test", .dialog = "食べちゃった", .level = "n4", .unfamiliar = &.{"ちゃった"} };
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try helper.writePrepare(alloc, q, &out.writer);
+    const prepared = try std.json.parseFromSlice(struct { cached: bool, key: []const u8, body: []const u8 }, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    defer prepared.deinit();
+    try std.testing.expect(std.mem.indexOf(u8, prepared.value.body, "Unfamiliar to the reader: ちゃった") != null);
+
+    // Off-format: a failure, and nothing cached.
+    const bad = try anthropicBody(alloc, "I ate it all.");
+    defer alloc.free(bad);
+    out.clearRetainingCapacity();
+    try helper.writeFinish(alloc, .{ .mode = .quiz, .provider = "anthropic", .status = 200, .body = bad, .key = prepared.value.key }, &out.writer);
+    try std.testing.expect(std.mem.startsWith(u8, out.written(), "{\"failure\":"));
+
+    const good = try anthropicBody(alloc,
+        \\{"choices":[{"text":"I ate it all.","correct":true,"tag":"","why":"right"},{"text":"I'm eating.","correct":false,"tag":"grammar:te-shimau","why":"no"}],"points":["grammar:te-shimau"]}
+    );
+    defer alloc.free(good);
+    out.clearRetainingCapacity();
+    try helper.writeFinish(alloc, .{ .mode = .quiz, .provider = "anthropic", .status = 200, .body = good, .key = prepared.value.key }, &out.writer);
+    const Quiz = struct { quiz: struct { choices: []const struct { text: []const u8, correct: bool, tag: []const u8 }, points: []const []const u8 } };
+    const fresh = try std.json.parseFromSlice(Quiz, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    defer fresh.deinit();
+    try std.testing.expectEqual(@as(usize, 2), fresh.value.quiz.choices.len);
+
+    out.clearRetainingCapacity();
+    try helper.writePrepare(alloc, q, &out.writer);
+    const cached = try std.json.parseFromSlice(struct { cached: bool, quiz: @FieldType(Quiz, "quiz") }, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    defer cached.deinit();
+    try std.testing.expect(cached.value.cached);
+    try std.testing.expectEqualStrings("grammar:te-shimau", cached.value.quiz.points[0]);
+}
+
+test "study records lookups by headword and reason, and scans a bubble's words" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var scratch: Scratch = .{ .tmp = undefined };
+    try scratch.init();
+    defer scratch.tmp.cleanup();
+    const learn_dir = try scratch.join(alloc, "learn");
+    defer alloc.free(learn_dir);
+
+    var learner: study.Study = .{ .alloc = alloc, .io = io };
+    defer learner.close();
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+
+    // No log open: nothing recorded, no error.
+    try learner.writeRecord(alloc, .{ .kind = .lookup, .term = "食べる" }, &out.writer);
+    try std.testing.expectEqualStrings("{\"recorded\":false}", out.written());
+
+    out.clearRetainingCapacity();
+    try learner.writeOpen(.{ .dir = learn_dir, .device = "tablet" }, &out.writer);
+    out.clearRetainingCapacity();
+    try learner.writeRecord(alloc, .{ .kind = .lookup, .term = "食べる", .reason = "past", .book = "Vol 1", .page = 1 }, &out.writer);
+    try std.testing.expectEqualStrings("{\"recorded\":true}", out.written());
+
+    // Written to this device's file, and read back by a fresh open.
+    out.clearRetainingCapacity();
+    try learner.writeOpen(.{ .dir = learn_dir, .device = "tablet" }, &out.writer);
+    try std.testing.expect(std.mem.startsWith(u8, out.written(), "{\"events\":1,\"items\":2,"));
+
+    var lib: dictionaries.Library = .{ .alloc = alloc, .io = io };
+    lib.terms = try @import("gw_yomi").dict.openMemory(alloc, &.{
+        \\[["猫","ねこ","","n",0,["cat"],1,""],["食べる","たべる","","v1",0,["to eat"],2,""]]
+    }, &.{}, null);
+    defer lib.terms.?.deinit();
+    out.clearRetainingCapacity();
+    try learner.writeScan(alloc, &lib, "「猫が食べた」", &out.writer);
+    const Scan = struct { tokens: []const struct { start: usize, length: usize, key: []const u8, status: []const u8 } };
+    const scan = try std.json.parseFromSlice(Scan, alloc, out.written(), .{});
+    defer scan.deinit();
+    const t = scan.value.tokens;
+    try std.testing.expectEqual(@as(usize, 2), t.len);
+    try std.testing.expectEqual(@as(usize, 1), t[0].start);
+    try std.testing.expectEqualStrings("unknown", t[0].status);
+    try std.testing.expectEqual(@as(usize, 3), t[1].start);
+    try std.testing.expectEqual(@as(usize, 3), t[1].length);
+    try std.testing.expectEqualStrings("vocab:食べる", t[1].key);
+    try std.testing.expectEqualStrings("learning", t[1].status);
 }
 
 test "an AI question without a key for a provider that needs one is refused" {

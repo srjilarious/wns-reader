@@ -17,9 +17,9 @@ internal fun JSONObject.orThrow(): JSONObject {
     return this
 }
 
-private inline fun <T> JSONArray.map(transform: (Int) -> T): List<T> = (0 until length()).map(transform)
+internal inline fun <T> JSONArray.map(transform: (Int) -> T): List<T> = (0 until length()).map(transform)
 
-private fun JSONArray.strings(): List<String> = map { getString(it) }
+internal fun JSONArray.strings(): List<String> = map { getString(it) }
 
 enum class EntryKind { FOLDER, BOOK, ARCHIVE }
 

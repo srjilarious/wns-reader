@@ -8,14 +8,15 @@ AnkiDroid.
 The UI is Kotlin + Jetpack Compose. Everything else is Zig, built into
 `libwnscore.so` and called over JNI.
 
-**Status: reading, lookup, AI and Anki cards.** Browse /sdcard/Manga,
+**Status: reading, lookup, AI, study mode and Anki cards.** Browse /sdcard/Manga,
 read a book (folder of images or `.cbz`) right to left with tap zones,
 swipes and pinch zoom, tap an OCR bubble to open its panel, then:
 
 - tap a word to look it up in an installed Yomitan dictionary, with
   gw-read's deinflection and frequency ranking;
 - switch to **AI** to ask the configured provider (Anthropic, OpenAI or
-  Ollama) about the bubble, with its neighbours and the looked-up word;
+  Ollama) about the bubble, with its neighbours and the looked-up word,
+  then ask follow-up questions about the translation underneath it;
 - **+ Card** to frame a picture from the page and add an Anki card
   through AnkiDroid, fields filled the way gw-read fills them.
 
@@ -29,6 +30,17 @@ lists the book's bookmarks, and tapping one opens that bubble with the
 word looked up again. They're kept by the book's file name, so moving a
 book to another folder keeps them.
 
+**Study mode**, as in gw-read: every lookup, "I know this" / "I don't"
+mark, quiz answer, card and follow-up question goes into a learner log.
+"Study: on" in the panel underlines the words the log says are new to you
+and shades the ones that have needed help, and the AI tab asks a
+multiple-choice question about the bubble before it translates, each
+wrong answer tagged with the misreading it stands for. Each follow-up
+reply lists the words and grammar it explained, categorized by the AI
+(particle, conjugation, keigo, ...) with a one-line note; those go into
+the log as well and count like a lookup. Settings › Study lists what is
+giving the most trouble.
+
 The reading core is [gw-yomi](../gw-yomi), extracted from glyphwire's
 gw-read; this repo is the Android UI and the JNI layer over it.
 
@@ -40,6 +52,8 @@ gw-read; this repo is the Android UI and the JNI layer over it.
 | Dictionary zips | `/sdcard/wns-reader/dictionaries/`. Yomitan format, as downloaded: a term dictionary such as [Jitendex](https://jitendex.org) and optionally a frequency list such as JPDB's. Install each from Library › Dictionaries. |
 | Installed dictionaries | App storage. Installing unpacks the zip, indexes it into SQLite and keeps only the index; the zip can be deleted afterwards. |
 | Bookmarks | App storage, `wns-reader.sqlite3`. |
+| Learner log | `/sdcard/wns-reader/learn/events-<device>.jsonl`, one file per device, the same format as gw-read's `learn_dir`. Sync the folder with Syncthing and the tablet and laptop share one history. |
+| Follow-up conversations | In the AI answer cache, beside the translation they follow. |
 | Crash log | `/sdcard/wns-reader/last-crash.txt`: the stack trace of the last uncaught exception. A panic in the Zig core only shows in `adb logcat -s wnscore`. |
 
 The app asks for all-files access on first launch so it can read both
@@ -53,6 +67,9 @@ Everything gw-read reads from `read.conf.lua` is on Library › Settings:
   the provider), API key (encrypted with an Android Keystore key), the
   instructions, whether to include the neighbouring bubbles and the book's
   name and page, and the answer cache.
+- **Study**: whether to keep the learner log, its folder and this
+  device's name, the starting JLPT level (gw-read's `learn_level`), and
+  whether books open in study mode.
 - **Anki**: deck, note type and which piece of the card fills each field
   (gw-read's `anki_fields`; the defaults match jidoujisho's
   `jidoujisho Kinomoto`), tags, duplicates, the word-audio URL, and the
@@ -70,7 +87,7 @@ Daylight's Android 13 doesn't have that rule.
 | Path | What |
 |---|---|
 | `app/` | The Android app (Kotlin, Compose). `app/build.gradle.kts` runs `zig build` per variant and packages the result as a jniLibs directory. HTTP is OkHttp (`Network.kt`); cards go through AnkiDroid's `AddContentApi` (`Anki.kt`, from JitPack). |
-| `native/` | The Zig side: `jni.zig` (the JNI surface and logcat glue), `library.zig` (listing the books folder), `book.zig` (an open book and its OCR), `dictionaries.zig` (installing and looking up), `assistant.zig` (AI requests and the answer cache), `cards.zig` (Anki fields and the picture crop), `bookmarks.zig` (bookmarks in the app database), `diag.zig` (the diagnostics screen). |
+| `native/` | The Zig side: `jni.zig` (the JNI surface and logcat glue), `library.zig` (listing the books folder), `book.zig` (an open book and its OCR), `dictionaries.zig` (installing and looking up), `assistant.zig` (AI requests, the quiz, follow-up chat and the answer cache), `study.zig` (the learner log and bubble scan), `cards.zig` (Anki fields and the picture crop), `bookmarks.zig` (bookmarks in the app database), `diag.zig` (the diagnostics screen). |
 | `native/testdata/` | Fixtures: `probe.cbz` with a mokuro sidecar, a tiny Yomitan term dictionary and frequency list, and the script that makes them. |
 
 ## Requirements

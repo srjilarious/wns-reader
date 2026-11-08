@@ -4,6 +4,13 @@
 package com.walknsqualk.wnsreader
 
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +64,14 @@ private sealed interface AiState {
     data class Done(val outcome: AiOutcome) : AiState
 }
 
+/** Study mode's question about the bubble, before the translation. */
+private sealed interface QuizState {
+    data object Idle : QuizState
+    data object Asking : QuizState
+    data class Ready(val quiz: Quiz, val picked: Int? = null) : QuizState
+    data class Failed(val message: String) : QuizState
+}
+
 /**
  * The selected bubble's text, what a tap on it finds in the dictionary,
  * and what the AI says about it -- gw-read's OCR dialog, lookup panel and
@@ -66,11 +81,18 @@ private sealed interface AiState {
  * (gw-yomi's Yomitan-style scan and deinflection), lists the words found
  * best first, and underlines the span the focused word covers. The AI
  * view asks about the whole bubble, with the focused word as the
- * highlight, once per bubble (gw-yomi's cache answers repeats). Card
- * makes an Anki card from the focused word, or from the whole bubble
- * when only the AI answer is up. Mark bookmarks the bubble with the
- * focused word; opened from a bookmark ([restore]), the panel looks that
- * word up again.
+ * highlight, once per bubble (gw-yomi's cache answers repeats); under the
+ * answer, follow-up questions about it can be asked, and each reply's
+ * explained words and grammar go into the learner log. Card makes an
+ * Anki card from the focused word, or from the whole bubble when only the
+ * AI answer is up. Mark bookmarks the bubble with the focused word;
+ * opened from a bookmark ([restore]), the panel looks that word up again.
+ *
+ * Study mode ([studying], gw-read's `L`) underlines the words the learner
+ * model calls new and shades the ones that have needed help, and the AI
+ * view asks a multiple-choice question about the bubble before it
+ * translates. With the learner log on ([learning]), every lookup, mark,
+ * quiz answer and follow-up is recorded whether study mode is on or not.
  */
 @Composable
 fun BubblePanel(
@@ -82,7 +104,13 @@ fun BubblePanel(
     aiLabel: String,
     bookmarked: Boolean,
     restore: Bookmark?,
+    learning: Boolean,
+    studying: Boolean,
+    where: BubbleRef,
     askAi: suspend (highlight: String?, fresh: Boolean) -> AiOutcome,
+    askQuiz: suspend (unfamiliar: List<String>, fresh: Boolean) -> AiOutcome,
+    askFollowUp: suspend (translation: String, chatKey: String, history: List<ChatTurn>, question: String) -> ChatOutcome,
+    onStudyChange: (Boolean) -> Unit,
     onSideChange: (PanelSide) -> Unit,
     onAddCard: (CardRequest) -> Unit,
     onToggleBookmark: (word: String?, wordStart: Int) -> Unit,
@@ -96,6 +124,15 @@ fun BubblePanel(
     var focused by remember(text) { mutableIntStateOf(0) }
     var view by remember(text) { mutableStateOf(PanelView.DICTIONARY) }
     var ai by remember(text) { mutableStateOf<AiState>(AiState.Idle) }
+    var quiz by remember(text) { mutableStateOf<QuizState>(QuizState.Idle) }
+    val chat = remember(text) { mutableStateListOf<ChatTurn>() }
+    // Bumped by anything that changes how a word shows, to rescan.
+    var logged by remember { mutableIntStateOf(0) }
+    var tokens by remember(text) { mutableStateOf<List<StudyToken>>(emptyList()) }
+
+    LaunchedEffect(text, studying, logged) {
+        tokens = if (studying) withContext(Dispatchers.IO) { Learner.scan(text) } else emptyList()
+    }
 
     fun lookUp(at: Int) {
         scope.launch {
@@ -103,6 +140,10 @@ fun BubblePanel(
             lookup = result
             focused = 0
             view = PanelView.DICTIONARY
+            if (learning && result.found) {
+                withContext(Dispatchers.IO) { Learner.lookup(result.groups.first(), where) }
+                logged++
+            }
         }
     }
 
@@ -119,18 +160,62 @@ fun BubblePanel(
     val word = current?.takeIf { it.found }?.let { it.groups.getOrNull(focused) ?: it.groups.first() }
     val highlight = word?.let { current.start until current.start + it.length }
     // The looked-up span as written in the bubble: the AI's "highlighted" word.
-    val highlightText = highlight?.let { range ->
-        val codepoints = text.codePointCount(0, text.length)
-        text.substring(
-            text.offsetByCodePoints(0, range.first.coerceIn(0, codepoints)),
-            text.offsetByCodePoints(0, (range.last + 1).coerceIn(0, codepoints)),
-        )
-    }
-    val aiAnswer = ((ai as? AiState.Done)?.outcome as? AiOutcome.Answer)?.text
+    val highlightText = highlight?.let { text.codepointSlice(it) }
+    val answer = (ai as? AiState.Done)?.outcome as? AiOutcome.Answer
+    val aiAnswer = answer?.text
 
     fun ask(fresh: Boolean) {
         ai = AiState.Asking
-        scope.launch { ai = AiState.Done(askAi(highlightText, fresh)) }
+        scope.launch {
+            val outcome = askAi(highlightText, fresh)
+            ai = AiState.Done(outcome)
+            chat.clear()
+            if (outcome is AiOutcome.Answer) chat.addAll(outcome.chat)
+        }
+    }
+
+    fun askQuestion(fresh: Boolean) {
+        quiz = QuizState.Asking
+        scope.launch {
+            val unfamiliar = tokens.filter { it.status != WordStatus.KNOWN }.map { text.codepointSlice(it.start until it.start + it.length) }
+            quiz = when (val outcome = askQuiz(unfamiliar, fresh)) {
+                is AiOutcome.QuizReady -> QuizState.Ready(outcome.quiz)
+                is AiOutcome.Failure -> QuizState.Failed(outcome.message)
+                is AiOutcome.Answer -> QuizState.Failed("Unexpected answer")
+            }
+        }
+    }
+
+    // Study mode guesses first: the question, and the translation only
+    // once it is answered.
+    fun openAi() {
+        view = PanelView.AI
+        val quizAnswered = (quiz as? QuizState.Ready)?.picked != null
+        if (studying && !quizAnswered && ai == AiState.Idle) {
+            if (quiz == QuizState.Idle) askQuestion(fresh = false)
+        } else if (ai == AiState.Idle) {
+            ask(fresh = false)
+        }
+    }
+
+    fun pick(i: Int) {
+        val ready = quiz as? QuizState.Ready ?: return
+        if (ready.picked != null) return
+        quiz = ready.copy(picked = i)
+        if (learning) {
+            scope.launch {
+                withContext(Dispatchers.IO) { Learner.answer(ready.quiz, ready.quiz.choices[i], where) }
+                logged++
+            }
+        }
+    }
+
+    fun mark(known: Boolean) {
+        val w = word ?: return
+        scope.launch {
+            withContext(Dispatchers.IO) { Learner.mark(w.term, known, where) }
+            logged++
+        }
     }
 
     fun addCard() {
@@ -164,6 +249,11 @@ fun BubblePanel(
                     .padding(start = 8.dp),
                 fontSize = 16.sp,
             )
+            if (learning) {
+                TextButton(onClick = { onStudyChange(!studying) }) {
+                    Text(if (studying) "Study: on" else "Study: off", fontSize = 16.sp, fontWeight = if (studying) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
             TextButton(onClick = onClose) { Text("Close", fontSize = 18.sp) }
         }
         // Wraps onto more lines when the panel is narrow.
@@ -177,10 +267,7 @@ fun BubblePanel(
             TextButton(onClick = onNext, enabled = position >= 0 && position + 1 < count) { Text("Next ›", fontSize = 18.sp) }
             ViewTab("Dictionary", selected = view == PanelView.DICTIONARY) { view = PanelView.DICTIONARY }
             if (aiEnabled) {
-                ViewTab("AI", selected = view == PanelView.AI) {
-                    view = PanelView.AI
-                    if (ai == AiState.Idle) ask(fresh = false)
-                }
+                ViewTab(if (studying && ai == AiState.Idle) "Quiz" else "AI", selected = view == PanelView.AI, onClick = ::openAi)
             }
             TextButton(onClick = ::addCard, enabled = word != null || aiAnswer != null) { Text("+ Card", fontSize = 18.sp) }
             TextButton(onClick = { onToggleBookmark(word?.term, if (word != null) current.start else 0) }) {
@@ -193,6 +280,7 @@ fun BubblePanel(
         BubbleText(
             text = text,
             highlight = highlight,
+            tokens = tokens,
             onCharTap = ::lookUp,
             modifier = Modifier
                 .heightIn(max = 220.dp)
@@ -202,20 +290,69 @@ fun BubblePanel(
         HorizontalDivider(color = Color.Black)
 
         when (view) {
-            PanelView.AI -> AiView(ai, aiLabel, onAskAgain = { ask(fresh = true) }, modifier = Modifier.weight(1f))
+            PanelView.AI -> {
+                val quizState = quiz
+                val showQuiz = studying && ai == AiState.Idle && quizState != QuizState.Idle
+                if (showQuiz) {
+                    QuizView(
+                        quizState,
+                        aiLabel,
+                        onPick = ::pick,
+                        onAskAgain = { askQuestion(fresh = true) },
+                        onTranslate = { ask(fresh = false) },
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    AiView(
+                        ai,
+                        aiLabel,
+                        chat = chat,
+                        onAskAgain = { ask(fresh = true) },
+                        onFollowUp = { question ->
+                            val a = answer ?: return@AiView ChatOutcome.Failure("No translation to ask about")
+                            val outcome = askFollowUp(a.text, a.chatKey, chat.toList(), question)
+                            if (outcome is ChatOutcome.Reply) {
+                                chat.add(outcome.turn)
+                                if (outcome.turn.points.isNotEmpty()) logged++
+                            }
+                            outcome
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
             PanelView.DICTIONARY -> when {
-                current == null -> Hint("Tap a word to look it up.")
+                current == null -> Hint(if (studying) "Tap a word to look it up. Underlined words are new to you; shaded ones have needed help." else "Tap a word to look it up.")
                 current.noDictionary -> Hint("No dictionary installed. Add one from Library › Dictionaries.")
                 !current.found -> Hint("Nothing found there.")
-                else -> LazyColumn(modifier = Modifier.weight(1f)) {
-                    itemsIndexed(current.groups) { i, group ->
-                        WordEntry(group, expanded = i == focused, onClick = { focused = i })
+                else -> Column(modifier = Modifier.weight(1f)) {
+                    if (learning && word != null) {
+                        Row(modifier = Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(word.term, modifier = Modifier.padding(start = 8.dp).weight(1f), fontSize = 16.sp, color = Color.DarkGray)
+                            TextButton(onClick = { mark(true) }) { Text("I know this", fontSize = 16.sp) }
+                            TextButton(onClick = { mark(false) }) { Text("I don't", fontSize = 16.sp) }
+                        }
                         HorizontalDivider(color = Color.LightGray)
+                    }
+                    LazyColumn {
+                        itemsIndexed(current.groups) { i, group ->
+                            WordEntry(group, expanded = i == focused, onClick = { focused = i })
+                            HorizontalDivider(color = Color.LightGray)
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/** [range] of codepoints as a String slice, clamped to the text. */
+private fun String.codepointSlice(range: IntRange): String {
+    val codepoints = codePointCount(0, length)
+    return substring(
+        offsetByCodePoints(0, range.first.coerceIn(0, codepoints)),
+        offsetByCodePoints(0, (range.last + 1).coerceIn(0, codepoints)),
+    )
 }
 
 @Composable
@@ -250,12 +387,49 @@ private fun PinMenu(side: PanelSide, onSideChange: (PanelSide) -> Unit) {
     }
 }
 
+/**
+ * The translation, then the follow-up conversation about it: each
+ * question, its answer and the points it logged, and a field for the
+ * next question.
+ */
 @Composable
-private fun AiView(state: AiState, label: String, onAskAgain: () -> Unit, modifier: Modifier) {
+private fun AiView(
+    state: AiState,
+    label: String,
+    chat: List<ChatTurn>,
+    onAskAgain: () -> Unit,
+    onFollowUp: suspend (String) -> ChatOutcome,
+    modifier: Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val scroll = rememberScrollState()
+    var question by remember(state) { mutableStateOf("") }
+    var pending by remember(state) { mutableStateOf<String?>(null) }
+    var failure by remember(state) { mutableStateOf<String?>(null) }
+
+    // Keep the newest turn (or the wait for it) in view.
+    LaunchedEffect(chat.size, pending) {
+        if (chat.isNotEmpty() || pending != null) scroll.animateScrollTo(scroll.maxValue)
+    }
+
+    fun send() {
+        val q = question.trim()
+        if (q.isEmpty() || pending != null) return
+        pending = q
+        failure = null
+        scope.launch {
+            when (val outcome = onFollowUp(q)) {
+                is ChatOutcome.Reply -> question = ""
+                is ChatOutcome.Failure -> failure = outcome.message
+            }
+            pending = null
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -270,10 +444,120 @@ private fun AiView(state: AiState, label: String, onAskAgain: () -> Unit, modifi
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = onAskAgain) { Text("Ask again", fontSize = 16.sp) }
                     }
+                    chat.forEach { ChatTurnView(it) }
+                    pending?.let {
+                        Text("› $it", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("Asking $label…", fontSize = 17.sp, color = Color.DarkGray)
+                    }
+                    failure?.let { Text(it, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                    HorizontalDivider(color = Color.LightGray)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = question,
+                            onValueChange = { question = it },
+                            placeholder = { Text("Ask a follow-up about this…", color = Color.Gray) },
+                            enabled = pending == null,
+                            textStyle = TextStyle(fontSize = 18.sp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { send() }),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = ::send, enabled = pending == null && question.isNotBlank()) { Text("Ask", fontSize = 18.sp) }
+                    }
                 }
                 is AiOutcome.Failure -> {
                     Text(outcome.message, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     TextButton(onClick = onAskAgain) { Text("Try again", fontSize = 16.sp) }
+                }
+                is AiOutcome.QuizReady -> {}
+            }
+        }
+    }
+}
+
+/** One follow-up: the question, the answer, and the points it logged for study. */
+@Composable
+private fun ChatTurnView(turn: ChatTurn) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HorizontalDivider(color = Color.LightGray)
+        Text("› ${turn.question}", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(turn.answer, fontSize = 18.sp, lineHeight = 26.sp)
+        turn.points.forEach { p ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                Badge(p.category.replace('_', ' '))
+                Text(
+                    if (p.note.isNotEmpty()) "${p.name} — ${p.note}" else p.name,
+                    fontSize = 16.sp,
+                    color = Color.DarkGray,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Study mode's question: four readings of the bubble, one right. Once one
+ * is picked, every choice says why it is right or what it misreads, and
+ * the translation is a tap away.
+ */
+@Composable
+private fun QuizView(
+    state: QuizState,
+    label: String,
+    onPick: (Int) -> Unit,
+    onAskAgain: () -> Unit,
+    onTranslate: () -> Unit,
+    modifier: Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        when (state) {
+            QuizState.Idle -> {}
+            QuizState.Asking -> Text("Asking $label for a question…", fontSize = 18.sp, color = Color.DarkGray)
+            is QuizState.Failed -> {
+                Text(state.message, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Row {
+                    TextButton(onClick = onAskAgain) { Text("Try again", fontSize = 16.sp) }
+                    TextButton(onClick = onTranslate) { Text("Just translate", fontSize = 16.sp) }
+                }
+            }
+            is QuizState.Ready -> {
+                val picked = state.picked
+                Text(
+                    when {
+                        picked == null -> "What does this bubble say?"
+                        state.quiz.choices[picked].correct -> "Right!"
+                        else -> "Not quite."
+                    },
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                state.quiz.choices.forEachIndexed { i, c ->
+                    val mark = when {
+                        picked == null -> ""
+                        c.correct -> "✓ "
+                        picked == i -> "✗ "
+                        else -> ""
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(width = if (picked == i || (picked != null && c.correct)) 2.dp else 1.dp, color = if (picked == null) Color.Gray else Color.Black)
+                            .clickable(enabled = picked == null) { onPick(i) }
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("${i + 1}. $mark${c.text}", fontSize = 18.sp, color = if (picked != null && !c.correct && picked != i) Color.DarkGray else Color.Black)
+                        if (picked != null && c.why.isNotEmpty()) Text(c.why, fontSize = 16.sp, color = Color.DarkGray)
+                    }
+                }
+                if (picked != null) {
+                    TextButton(onClick = onTranslate) { Text("Show the translation", fontSize = 18.sp) }
                 }
             }
         }
@@ -287,20 +571,28 @@ private fun Hint(text: String) {
 
 /**
  * The bubble's text, large, with [highlight] (a codepoint range)
- * underlined. A tap reports the codepoint under the finger: offsets go to
- * the Zig core in codepoints, so a non-BMP kanji is one character on
- * both sides.
+ * underlined. In study mode [tokens] mark the words the learner model
+ * calls new (underlined) and those that have needed help (shaded). A tap
+ * reports the codepoint under the finger: offsets go to the Zig core in
+ * codepoints, so a non-BMP kanji is one character on both sides.
  */
 @Composable
-private fun BubbleText(text: String, highlight: IntRange?, onCharTap: (Int) -> Unit, modifier: Modifier) {
+private fun BubbleText(text: String, highlight: IntRange?, tokens: List<StudyToken>, onCharTap: (Int) -> Unit, modifier: Modifier) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val codepoints = text.codePointCount(0, text.length)
+    fun utf16(cp: Int) = text.offsetByCodePoints(0, cp.coerceIn(0, codepoints))
     val annotated = buildAnnotatedString {
         append(text)
+        tokens.forEach { t ->
+            val style = when (t.status) {
+                WordStatus.UNKNOWN -> SpanStyle(textDecoration = TextDecoration.Underline)
+                WordStatus.LEARNING -> SpanStyle(background = Color(0xFFEDEDED))
+                WordStatus.KNOWN -> null
+            }
+            style?.let { addStyle(it, utf16(t.start), utf16(t.start + t.length)) }
+        }
         if (highlight != null && !highlight.isEmpty()) {
-            val codepoints = text.codePointCount(0, text.length)
-            val start = text.offsetByCodePoints(0, highlight.first.coerceIn(0, codepoints))
-            val end = text.offsetByCodePoints(0, (highlight.last + 1).coerceIn(0, codepoints))
-            addStyle(SpanStyle(background = Color(0xFFD8D8D8), textDecoration = TextDecoration.Underline), start, end)
+            addStyle(SpanStyle(background = Color(0xFFD8D8D8), textDecoration = TextDecoration.Underline), utf16(highlight.first), utf16(highlight.last + 1))
         }
     }
     Text(

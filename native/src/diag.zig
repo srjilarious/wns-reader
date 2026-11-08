@@ -26,7 +26,7 @@ const builtin = @import("builtin");
 const yomi = @import("gw_yomi");
 const sqlite = yomi.sqlite;
 
-pub const version = "0.1.0";
+pub const version = "0.2.0";
 
 /// The comic archive the archive check opens: two PNG pages stored out
 /// of order and a stub mokuro sidecar. See testdata/make_probe_cbz.py.
@@ -239,6 +239,6 @@ test "version names the core and sqlite" {
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     try writeVersion(&out.writer);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"core\":\"0.1.0\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"core\":\"" ++ version ++ "\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"sqlite\":\"3.") != null);
 }

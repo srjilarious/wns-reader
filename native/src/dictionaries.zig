@@ -105,6 +105,16 @@ pub const Library = struct {
         try s.endObject();
     }
 
+    /// The words in `text` as gw-yomi's `learn.scan` splits it, for study
+    /// mode. Empty with no term dictionary open. Owned; free with
+    /// `learn.freeTokens`.
+    pub fn scan(self: *Library, alloc: std.mem.Allocator, text: []const u8) ![]yomi.learn.Token {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const terms = &(self.terms orelse return alloc.alloc(yomi.learn.Token, 0));
+        return yomi.learn.scan(alloc, terms, if (self.frequency) |*f| f else null, self.order, text);
+    }
+
     /// Looks up what `text` could start with at codepoint `at`.
     ///
     /// Offsets cross the JNI boundary in codepoints, never bytes or

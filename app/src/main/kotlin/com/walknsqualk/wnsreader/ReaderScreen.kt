@@ -179,6 +179,10 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
     var panelSide by remember { mutableStateOf(prefs.panelSide) }
     // The card being made, over everything else, and the note shown after.
     var card by remember { mutableStateOf<Pair<JSONObject, Block>?>(null) }
+    // The term the card in progress is for (null for a sentence card) and
+    // the bubble it came from, for the learner log's `card` event.
+    var cardFor by remember { mutableStateOf<Pair<String?, BubbleRef>?>(null) }
+    var studying by remember { mutableStateOf(prefs.studyMode && prefs.learnEnabled) }
     var notice by remember { mutableStateOf<String?>(null) }
     var marks by remember { mutableStateOf<List<Bookmark>>(emptyList()) }
     var showMarks by remember { mutableStateOf(false) }
@@ -321,6 +325,18 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
             val text = shown!!.text
             val position = text.order.indexOf(selected!!)
             fun neighbour(offset: Int): String? = text.order.getOrNull(position + offset)?.let { text.blocks.getOrNull(it)?.text }
+            val where = BubbleRef(book.title, index + 1, selected!!, bubble.text)
+            val aiQuestion = { highlight: String? ->
+                AiQuestion(
+                    dialog = bubble.text,
+                    previous = if (position >= 0) neighbour(-1) else null,
+                    next = if (position >= 0) neighbour(1) else null,
+                    highlight = highlight,
+                    title = book.title,
+                    page = index + 1,
+                    block = selected,
+                )
+            }
             val panel: @Composable (Modifier) -> Unit = { modifier ->
                 BubblePanel(
                     text = bubble.text,
@@ -331,20 +347,17 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
                     aiLabel = prefs.provider().label,
                     bookmarked = markHere != null,
                     restore = restore,
-                    askAi = { highlight, fresh ->
-                        AiClient.ask(
-                            context,
-                            prefs,
-                            AiQuestion(
-                                dialog = bubble.text,
-                                previous = if (position >= 0) neighbour(-1) else null,
-                                next = if (position >= 0) neighbour(1) else null,
-                                highlight = highlight,
-                                title = book.title,
-                                page = index + 1,
-                            ),
-                            fresh,
-                        )
+                    learning = prefs.learnEnabled,
+                    studying = studying,
+                    where = where,
+                    askAi = { highlight, fresh -> AiClient.ask(context, prefs, aiQuestion(highlight), fresh) },
+                    askQuiz = { unfamiliar, fresh -> AiClient.quiz(context, prefs, aiQuestion(null), unfamiliar, fresh) },
+                    askFollowUp = { translation, chatKey, history, question ->
+                        AiClient.followUp(context, prefs, aiQuestion(null), translation, chatKey, history, question)
+                    },
+                    onStudyChange = {
+                        studying = it
+                        prefs.studyMode = it
                     },
                     onSideChange = {
                         panelSide = it
@@ -352,6 +365,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
                     },
                     onAddCard = { request ->
                         card = CardMaker.noteInput(prefs, request, bubble.text, book.title, index + 1) to bubble
+                        cardFor = (if (request.kind == "word") request.term else null) to where
                     },
                     onToggleBookmark = { word, wordStart ->
                         val existing = markHere
@@ -454,7 +468,13 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
                     bubble = cardBubble,
                     note = note,
                     onDone = { message ->
+                        // A message means the card went in; null, cancelled.
+                        val made = cardFor
+                        if (message != null && made != null && prefs.learnEnabled) {
+                            scope.launch(Dispatchers.IO) { Learner.card(made.first, made.second) }
+                        }
                         card = null
+                        cardFor = null
                         notice = message
                     },
                 )

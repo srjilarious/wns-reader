@@ -4,6 +4,7 @@
 package com.walknsqualk.wnsreader
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -40,6 +41,12 @@ object Paths {
 
     /** The app's own database: bookmarks. */
     fun appDatabase(context: Context): File = File(context.filesDir, "wns-reader.sqlite3")
+
+    /**
+     * The study-mode learner log's default folder, in shared storage so
+     * Syncthing can share it with gw-read's `learn_dir`.
+     */
+    val learnLog: File get() = File(shared, "wns-reader/learn")
 
     /** Where an uncaught crash's stack trace is written ([CrashLog]). */
     val crashLog: File get() = File(shared, "wns-reader/last-crash.txt")
@@ -174,6 +181,32 @@ class Prefs(context: Context) {
     var aiUseCache: Boolean
         get() = bool("ai_cache", true)
         set(value) = putBool("ai_cache", value)
+
+    // ---- study (gw-read's learn_*, study_mode) ----
+
+    /** Keep the learner log. On by default, as in gw-read: the history is there when study mode is wanted. */
+    var learnEnabled: Boolean
+        get() = bool("learn", true)
+        set(value) = putBool("learn", value)
+
+    var learnDir: String
+        get() = string("learn_dir", Paths.learnLog.absolutePath)
+        set(value) = putString("learn_dir", value.ifBlank { Paths.learnLog.absolutePath })
+
+    /** Names this device's `events-<device>.jsonl`. Defaults to the model ("DC-1"). */
+    var learnDevice: String
+        get() = string("learn_device", Build.MODEL.ifBlank { "android" })
+        set(value) = putString("learn_device", value.ifBlank { Build.MODEL.ifBlank { "android" } })
+
+    /** "none", "n5" .. "n1": words at least this common count as known until the log says otherwise. */
+    var learnLevel: String
+        get() = string("learn_level", "none")
+        set(value) = putString("learn_level", value)
+
+    /** Books open in study mode: new words underlined, and the AI quizzes before it translates. */
+    var studyMode: Boolean
+        get() = bool("study_mode", false)
+        set(value) = putBool("study_mode", value)
 
     // ---- Anki (gw-read's anki_*) ----
 

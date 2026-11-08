@@ -34,6 +34,7 @@ const dictionaries = @import("dictionaries.zig");
 const assistant = @import("assistant.zig");
 const cards = @import("cards.zig");
 const bookmarks = @import("bookmarks.zig");
+const study = @import("study.zig");
 const FrequencyOrder = @import("gw_yomi").dict.FrequencyOrder;
 
 const log_tag = "wnscore";
@@ -50,6 +51,7 @@ var books: BookTable = .{};
 var dicts: dictionaries.Library = undefined;
 var helper: assistant.Assistant = undefined;
 var marks: bookmarks.Store = undefined;
+var learner: study.Study = undefined;
 /// The install in progress, if any. One at a time: the screen that
 /// starts one shows nothing else until it ends.
 var install: ?*dictionaries.Install = null;
@@ -70,7 +72,8 @@ export fn JNI_OnLoad(vm: ?*c.JavaVM, reserved: ?*anyopaque) c.jint {
     _ = reserved;
     threaded = .init(gpa, .{});
     dicts = .{ .alloc = gpa, .io = io() };
-    helper = .{ .alloc = gpa, .io = io() };
+    learner = .{ .alloc = gpa, .io = io() };
+    helper = .{ .alloc = gpa, .io = io(), .learner = &learner };
     marks = .{ .alloc = gpa, .io = io() };
     std.log.info("libwnscore {s} loaded", .{diag.version});
     return c.JNI_VERSION_1_6;
@@ -301,6 +304,49 @@ export fn Java_com_walknsqualk_wnsreader_NativeCore_aiFinish(env: *c.JNIEnv, _: 
             try helper.writeFinish(gpa, r, w);
         }
     }.call);
+}
+
+// ---- study -------------------------------------------------------------------
+
+/// `studyOpen(open: ByteArray): ByteArray` -- see `Study.writeOpen`.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_studyOpen(env: *c.JNIEnv, _: c.jclass, json_array: c.jbyteArray) c.jbyteArray {
+    return jsonCall(study.Open, env, json_array, struct {
+        fn call(o: study.Open, w: *std.Io.Writer) !void {
+            try learner.writeOpen(o, w);
+        }
+    }.call);
+}
+
+/// `studyClose()` -- study off: nothing more is logged.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_studyClose(_: *c.JNIEnv, _: c.jclass) void {
+    learner.close();
+}
+
+/// `studyRecord(event: ByteArray): ByteArray` -- see `Study.writeRecord`.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_studyRecord(env: *c.JNIEnv, _: c.jclass, json_array: c.jbyteArray) c.jbyteArray {
+    return jsonCall(study.Record, env, json_array, struct {
+        fn call(r: study.Record, w: *std.Io.Writer) !void {
+            try learner.writeRecord(gpa, r, w);
+        }
+    }.call);
+}
+
+/// `studyScan(text: ByteArray): ByteArray` -- see `Study.writeScan`.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_studyScan(env: *c.JNIEnv, _: c.jclass, text_array: c.jbyteArray) c.jbyteArray {
+    const text = readByteArray(env, text_array) catch |err| return errorJson(env, err);
+    defer gpa.free(text);
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    learner.writeScan(gpa, &dicts, text, &out.writer) catch |err| return errorJson(env, err);
+    return newByteArray(env, out.written());
+}
+
+/// `studyWeakest(n: Int): ByteArray` -- see `Study.writeWeakest`.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_studyWeakest(env: *c.JNIEnv, _: c.jclass, n: c.jint) c.jbyteArray {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    learner.writeWeakest(gpa, @intCast(@max(n, 0)), &out.writer) catch |err| return errorJson(env, err);
+    return newByteArray(env, out.written());
 }
 
 // ---- bookmarks ---------------------------------------------------------------

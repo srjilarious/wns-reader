@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
             runCatching { NativeCore.openDatabase(appDatabase) }
             runCatching { NativeCore.openDictionaries(dictionaryRoot, prefs.frequencyOrder) }
             runCatching { NativeCore.openAnswerCache(answerCache) }
+            Learner.reopen(prefs)
         }
 
         setContent {
