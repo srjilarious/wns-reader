@@ -59,6 +59,16 @@ html.wns video {
   break-inside: avoid;
 }
 
+/* A full-page picture as an SVG sized in percent (Calibre's and many
+   publishers' picture pages): in the vertical strip the body is only as
+   wide as its content, so 100% width would come to nothing. The SVG gets
+   the page instead and keeps its aspect ratio inside it. */
+html.wns.wns-v svg[width$="%"],
+html.wns.wns-v svg[height$="%"] {
+  width: calc(var(--wns-w) - 2 * var(--wns-m)) !important;
+  height: calc(var(--wns-h) - 2 * var(--wns-m)) !important;
+}
+
 /* reader.js's own layers: the masks over the neighbouring pages and the
    highlight boxes. None of them takes a touch. */
 .wns-layer {

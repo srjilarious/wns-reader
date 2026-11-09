@@ -180,7 +180,9 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
     val webView = remember { createWebView(context, book.id, bridge, textZoom) }
     DisposableEffect(webView) { onDispose { webView.destroy() } }
 
-    fun js(code: String) = webView.evaluateJavascript(code, null)
+    // Guarded: Compose effects can run before the chapter's script has
+    // defined `wns` (the first frame, or a chapter still loading).
+    fun js(code: String) = webView.evaluateJavascript("window.wns && $code", null)
 
     fun select(sentence: Int?, at: Int? = null) {
         selected = sentence
