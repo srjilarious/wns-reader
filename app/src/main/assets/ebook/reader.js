@@ -4,17 +4,32 @@
 // The ebook screen's script, injected into every chapter the WebView
 // shows (EbookScreen.kt serves it as /__wns/reader.js).
 //
-// Pages: the body is laid out in CSS columns one screen wide (or, for
-// vertical text, one screen tall), and a page turn scrolls by one
-// screen. Vertical-rl columns stack downward, so a vertical book pages
-// by scrollTop and a horizontal one by scrollLeft.
+// It has to work on old WebViews: the Daylight DC-1 ships Chrome 101,
+// whose legacy multi-column layout loses text in vertical writing and
+// which has no CSS Custom Highlight API. So it uses neither for vertical
+// text, and draws highlights itself.
+//
+// Pages, horizontal text: the body is laid out in CSS columns one screen
+// wide and a page turn scrolls one screen to the left. Columns work in
+// horizontal text on every WebView.
+//
+// Pages, vertical text: the chapter is one long strip of vertical lines
+// running leftward. After layout every line's position is measured, and
+// the lines are cut into pages that each hold as many whole lines as fit
+// (`stops`). A page turn scrolls so its first line sits at the right
+// margin, and white masks hide whatever of the neighbouring pages shows
+// in the margins, so no line is ever cut in half, whatever the text size,
+// ruby or headings do to the line pitch.
 //
 // Text: every text node outside <rt>/<rp> is grouped by the paragraph
 // (block element) it's in; the paragraphs' text goes to Kotlin, which
 // splits it into sentences with gw-yomi. Offsets cross in codepoints
 // both ways, so a tap maps to (paragraph, codepoint) and a sentence or a
-// study token maps back to a DOM Range. Highlights use the CSS Custom
-// Highlight API, which draws over the text without touching the DOM.
+// study token maps back to a DOM Range.
+//
+// Highlights (the selected sentence, study mode's word marks) are boxes
+// in a fixed layer over the page, redrawn from their Ranges on every
+// page turn. The DOM of the book is never changed.
 (function () {
   "use strict";
   const bridge = window.WnsBridge;
@@ -31,6 +46,9 @@
   let vertical = null;
   let page = 0;
   let pages = 1;
+  // Vertical pages: [start, end] depths, in px leftward from the
+  // document's right edge, where vertical-rl text begins.
+  let stops = [];
   // blocks[i] = { nodes: [{ node, cp0, cps }], text }
   let blocks = [];
   const nodeIndex = new Map(); // text node -> { block, entry }
@@ -59,12 +77,35 @@
     return i;
   }
 
+  // ---- layers ---------------------------------------------------------
+
+  // Elements of ours, outside <body> so the book's styles and our text
+  // walk never see them.
+  function layer(id) {
+    let el = document.getElementById(id);
+    if (!el) {
+      el = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+      el.id = id;
+      el.className = "wns-layer";
+      document.documentElement.appendChild(el);
+    }
+    return el;
+  }
+
+  function place(el, left, top, width, height) {
+    el.style.left = left + "px";
+    el.style.top = top + "px";
+    el.style.width = Math.max(0, width) + "px";
+    el.style.height = Math.max(0, height) + "px";
+  }
+
   // ---- layout ---------------------------------------------------------
 
   function scroller() { return document.scrollingElement || document.documentElement; }
 
   function viewW() { return window.innerWidth; }
   function viewH() { return window.innerHeight; }
+  function margin() { return config.margin; }
 
   function decideVertical() {
     const de = document.documentElement;
@@ -78,32 +119,99 @@
     return config.rtl;
   }
 
+  // Depth (px leftward from the document's right edge) of viewport x.
+  // In vertical-rl, scrollLeft is 0 at the start and negative leftward.
+  function depthOf(x) { return viewW() - x - scroller().scrollLeft; }
+
+  // The [start, end] depth spans of every line (and picture) in the
+  // chapter, merged where they touch: ruby merges with its line.
+  function lineSpans() {
+    const spans = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        const el = n.parentElement;
+        if (!el || el.closest("script,style,head")) return NodeFilter.FILTER_REJECT;
+        return n.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      },
+    });
+    const r = document.createRange();
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      r.selectNodeContents(n);
+      for (const b of r.getClientRects()) {
+        if (b.width > 0 && b.height > 0) spans.push([depthOf(b.right), depthOf(b.left)]);
+      }
+    }
+    for (const el of document.body.querySelectorAll("img,svg,video,hr,table")) {
+      const b = el.getBoundingClientRect();
+      if (b.width > 0 && b.height > 0) spans.push([depthOf(b.right), depthOf(b.left)]);
+    }
+    spans.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const s of spans) {
+      const last = merged[merged.length - 1];
+      if (last && s[0] <= last[1] + 1) last[1] = Math.max(last[1], s[1]);
+      else merged.push([s[0], s[1]]);
+    }
+    return merged;
+  }
+
+  // Cuts the lines into pages of whole lines.
+  function paginateVertical() {
+    const room = viewW() - 2 * margin();
+    const lines = lineSpans();
+    stops = [];
+    let i = 0;
+    while (i < lines.length) {
+      const start = lines[i][0];
+      let end = start;
+      while (i < lines.length && lines[i][1] <= start + room + 0.5) {
+        end = Math.max(end, lines[i][1]);
+        i++;
+      }
+      // A line (or picture) wider than a page gets one to itself.
+      if (end === start) {
+        end = lines[i][1];
+        i++;
+      }
+      stops.push([start, end]);
+    }
+    if (!stops.length) stops.push([margin(), margin() + room]);
+    pages = stops.length;
+  }
+
   function layout() {
     const de = document.documentElement;
     de.classList.add("wns");
     if (vertical === null) vertical = decideVertical();
     de.classList.toggle("wns-v", vertical);
     de.classList.toggle("wns-h", !vertical);
-    // Both the root and the body, so the columns are in the same mode
-    // as the text whichever element the book styled.
+    // Both the root and the body, so the pages are in the same mode as
+    // the text whichever element the book styled.
     const mode = vertical ? "vertical-rl" : "horizontal-tb";
     de.style.setProperty("writing-mode", mode, "important");
     document.body.style.setProperty("writing-mode", mode, "important");
-    de.style.setProperty("--wns-m", config.margin + "px");
+    de.style.setProperty("--wns-m", margin() + "px");
     de.style.setProperty("--wns-w", viewW() + "px");
     de.style.setProperty("--wns-h", viewH() + "px");
     const s = scroller();
-    pages = vertical
-      ? Math.max(1, Math.round(s.scrollHeight / viewH()))
-      : Math.max(1, Math.round(s.scrollWidth / viewW()));
+    if (vertical) {
+      s.scrollTop = 0;
+      s.scrollLeft = 0;
+      paginateVertical();
+    } else {
+      pages = Math.max(1, Math.round(s.scrollWidth / viewW()));
+    }
     computeBlockPages();
   }
 
   function pageOfRect(r) {
-    const s = scroller();
-    const p = vertical
-      ? Math.floor((r.top + s.scrollTop + 1) / viewH())
-      : Math.floor((r.left + s.scrollLeft + 1) / viewW());
+    if (vertical) {
+      const d = depthOf(r.right) + 1;
+      let p = 0;
+      for (let i = 0; i < stops.length; i++) if (stops[i][0] <= d) p = i;
+      return p;
+    }
+    const p = Math.floor((r.left + scroller().scrollLeft + 1) / viewW());
     return Math.min(Math.max(p, 0), pages - 1);
   }
 
@@ -135,16 +243,32 @@
     return found;
   }
 
+  // The viewport x range the current page's lines occupy (vertical), so
+  // the masks cover the rest. Horizontal pages need no masks.
+  let visible = null;
+
   function show(p, report) {
     page = Math.min(Math.max(p, 0), pages - 1);
     const s = scroller();
+    const left = layer("wns-mask-left");
+    const right = layer("wns-mask-right");
     if (vertical) {
-      s.scrollTop = page * viewH();
-      s.scrollLeft = 0;
+      const [start, end] = stops[page];
+      s.scrollTop = 0;
+      s.scrollLeft = -(start - margin());
+      const x1 = viewW() - margin();
+      const x0 = x1 - (end - start);
+      visible = [x0, x1];
+      place(left, 0, 0, Math.floor(x0), viewH());
+      place(right, Math.ceil(x1), 0, viewW() - Math.ceil(x1), viewH());
     } else {
       s.scrollLeft = page * viewW();
       s.scrollTop = 0;
+      visible = null;
+      place(left, 0, 0, 0, 0);
+      place(right, 0, 0, 0, 0);
     }
+    drawHighlights();
     if (report !== false) bridge.onPage(page, pages, firstBlockOn(page));
   }
 
@@ -196,10 +320,16 @@
     return r;
   }
 
+  function onPage(x) {
+    if (x < 0 || x > viewW()) return false;
+    return !visible || (x >= visible[0] - 1 && x <= visible[1] + 1);
+  }
+
   // The (paragraph, codepoint) under a point, or null when it isn't on a
-  // character: caretRangeFromPoint answers the nearest caret even far
-  // from any text, so the character's box is checked.
+  // character of this page: caretRangeFromPoint answers the nearest
+  // caret even far from any text, so the character's box is checked.
   function hit(x, y) {
+    if (!onPage(x)) return null;
     const caret = document.caretRangeFromPoint(x, y);
     if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE) return null;
     const node = caret.startContainer;
@@ -223,12 +353,37 @@
 
   // ---- highlights -----------------------------------------------------
 
-  const highlights = window.CSS && CSS.highlights;
+  // name -> Ranges; drawn as boxes in the fixed highlight layer.
+  const highlights = { sel: [], unknown: [], learning: [] };
+
+  function drawHighlights() {
+    const host = layer("wns-highlights");
+    while (host.firstChild) host.removeChild(host.firstChild);
+    const w = viewW();
+    const h = viewH();
+    for (const name of ["learning", "unknown", "sel"]) {
+      for (const range of highlights[name]) {
+        for (const b of range.getClientRects()) {
+          if (b.right < 0 || b.left > w || b.bottom < 0 || b.top > h || !b.width || !b.height) continue;
+          const box = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+          box.className = "wns-hl wns-hl-" + name;
+          if (name === "unknown") {
+            // An underline: beside a vertical line (on its left, away
+            // from the ruby), under a horizontal one.
+            if (vertical) place(box, b.left - 1, b.top, 2, b.height);
+            else place(box, b.left, b.bottom - 1, b.width, 2);
+          } else {
+            place(box, b.left, b.top, b.width, b.height);
+          }
+          host.appendChild(box);
+        }
+      }
+    }
+  }
 
   function setHighlight(name, ranges) {
-    if (!highlights) return;
-    if (!ranges.length) highlights.delete(name);
-    else highlights.set(name, new Highlight(...ranges));
+    highlights[name] = ranges;
+    drawHighlights();
   }
 
   // ---- gestures -------------------------------------------------------
@@ -263,7 +418,7 @@
     const y = e.clientY;
     const fx = x / viewW();
     const fy = y / viewH();
-    if (link && fx > 0.2 && fx < 0.8) {
+    if (link && fx > 0.2 && fx < 0.8 && onPage(x)) {
       bridge.onLink(link.href);
       return;
     }
@@ -287,15 +442,15 @@
     goPage(p) { show(p); },
     select(block, start, end) {
       const r = rangeFor(block, start, end);
-      if (!r) { setHighlight("wns-sel", []); return; }
-      setHighlight("wns-sel", [r]);
+      if (!r) { setHighlight("sel", []); return; }
       const rects = r.getClientRects();
       if (rects.length) {
         const p = pageOfRect(rects[0]);
         if (p !== page) show(p);
       }
+      setHighlight("sel", [r]);
     },
-    clearSelection() { setHighlight("wns-sel", []); },
+    clearSelection() { setHighlight("sel", []); },
     // marks: [[block, start, length, status]], status "u" or "l".
     marks(list) {
       const unknown = [];
@@ -305,8 +460,9 @@
         if (!r) continue;
         (status === "u" ? unknown : learning).push(r);
       }
-      setHighlight("wns-unknown", unknown);
-      setHighlight("wns-learning", learning);
+      highlights.unknown = unknown;
+      highlights.learning = learning;
+      drawHighlights();
     },
   };
 

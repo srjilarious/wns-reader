@@ -1,10 +1,14 @@
 /* Copyright (c) 2026 Jeff DeWall */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
-/* The ebook screen's pagination and highlights, injected after the
-   book's own stylesheets (EbookScreen.kt serves it as /__wns/reader.css).
-   reader.js adds the `wns` class and the --wns-* sizes once the chapter
-   has loaded, so nothing here applies before the script runs. */
+/* The ebook screen's pages, injected after the book's own stylesheets
+   (EbookScreen.kt serves it as /__wns/reader.css). reader.js adds the
+   `wns` class and the --wns-* sizes once the chapter has loaded, so
+   nothing here applies before the script runs.
+
+   Nothing here may need a newer Chrome than the Daylight DC-1's 101: no
+   multi-column layout for vertical text (it loses text there), no
+   ::highlight(). See reader.js. */
 
 html.wns {
   margin: 0 !important;
@@ -22,25 +26,28 @@ html.wns {
 html.wns body {
   margin: 0 !important;
   box-sizing: border-box !important;
-  padding: var(--wns-m) !important;
-  column-gap: calc(2 * var(--wns-m)) !important;
-  column-fill: auto !important;
   max-width: none !important;
   max-height: none !important;
 }
 
 /* Horizontal text: one screen-wide column per page, left to right. */
 html.wns.wns-h body {
+  padding: var(--wns-m) !important;
   height: var(--wns-h) !important;
   width: auto !important;
   column-width: calc(var(--wns-w) - 2 * var(--wns-m)) !important;
+  column-gap: calc(2 * var(--wns-m)) !important;
+  column-fill: auto !important;
 }
 
-/* Vertical text: one screen-tall column per page, top to bottom. */
+/* Vertical text: one long strip of lines, screen-tall, running left.
+   The extra screen of padding at the end lets the last page scroll its
+   first line to the right margin like every other page. */
 html.wns.wns-v body {
-  width: var(--wns-w) !important;
-  height: auto !important;
-  column-width: calc(var(--wns-h) - 2 * var(--wns-m)) !important;
+  height: var(--wns-h) !important;
+  width: auto !important;
+  padding: var(--wns-m) var(--wns-m) var(--wns-m) var(--wns-w) !important;
+  columns: auto !important;
 }
 
 html.wns img,
@@ -52,18 +59,48 @@ html.wns video {
   break-inside: avoid;
 }
 
-/* The selected sentence, and study mode's word marks: the same looks as
-   the bubble panel's (underlined new words, shaded ones that needed
-   help), which read well on e-ink. */
-::highlight(wns-sel) {
-  background-color: rgba(0, 0, 0, 0.16);
+/* reader.js's own layers: the masks over the neighbouring pages and the
+   highlight boxes. None of them takes a touch. */
+.wns-layer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  writing-mode: horizontal-tb;
 }
 
-::highlight(wns-unknown) {
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
+#wns-mask-left,
+#wns-mask-right {
+  background: #fff;
+  z-index: 2147483647;
 }
 
-::highlight(wns-learning) {
-  background-color: rgba(0, 0, 0, 0.07);
+#wns-highlights {
+  z-index: 2147483646;
+  width: 100%;
+  height: 100%;
+}
+
+.wns-hl {
+  position: fixed;
+  pointer-events: none;
+}
+
+/* The selected sentence, and study mode's marks: the bubble panel's
+   looks (underlined new words, shaded ones that needed help), which read
+   well on e-ink. Multiply keeps the text black under the shading. */
+.wns-hl-sel {
+  background: rgba(0, 0, 0, 0.16);
+  mix-blend-mode: multiply;
+}
+
+.wns-hl-learning {
+  background: rgba(0, 0, 0, 0.08);
+  mix-blend-mode: multiply;
+}
+
+.wns-hl-unknown {
+  background: #000;
 }
