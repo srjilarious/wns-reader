@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,10 +27,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,7 +50,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -57,11 +65,12 @@ import com.ichi2.anki.api.AddContentApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private enum class CardStage { CROP, PREVIEW }
+private enum class CardStage { CROP, PREVIEW, EDIT }
 
 /**
  * Making one card, gw-read's way: frame a picture from the page (when a
@@ -71,6 +80,13 @@ private enum class CardStage { CROP, PREVIEW }
  *
  * With no [page] (a card from an ebook) there is nothing to frame: the
  * picture field stays empty and the flow starts at the preview.
+ *
+ * "Edit…" on the preview opens [EditView]: the card's span in the
+ * sentence, word, reading, meaning and AI notes can all be changed, and
+ * the card is rendered again from them. [askDefine] is the AI fallback
+ * for a selection the dictionary doesn't have; null when AI is off.
+ * [onDone] also gets the word a word card ended up about, for the learner
+ * log.
  */
 @Composable
 fun CardFlow(
@@ -79,11 +95,13 @@ fun CardFlow(
     page: LoadedPage?,
     bubble: Block?,
     note: JSONObject,
-    onDone: (String?) -> Unit,
+    askDefine: (suspend (String) -> DefineOutcome)?,
+    onDone: (message: String?, term: String?) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val rendered = remember(note) { runCatching { CardMaker.render(note) } }
+    var current by remember(note) { mutableStateOf(note) }
+    val rendered = remember(current) { runCatching { CardMaker.render(current) } }
     val card = rendered.getOrNull()
 
     var stage by remember { mutableStateOf(if (page != null && card?.uses("image") == true) CardStage.CROP else CardStage.PREVIEW) }
@@ -105,7 +123,10 @@ fun CardFlow(
         problem = null
         scope.launch {
             when (val outcome = CardMaker.add(context, prefs, ready, image, audio)) {
-                is AddOutcome.Added -> onDone("Added to ${outcome.deck}")
+                is AddOutcome.Added -> onDone(
+                    "Added to ${outcome.deck}",
+                    current.optString("term").takeIf { current.optString("kind") == "word" },
+                )
                 is AddOutcome.Failed -> {
                     problem = outcome.message
                     adding = false
@@ -136,7 +157,7 @@ fun CardFlow(
         when {
             card == null -> Column(modifier = Modifier.padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Couldn't build the card: ${rendered.exceptionOrNull()?.message}", fontSize = 18.sp)
-                Button(onClick = { onDone(null) }) { Text("Close", fontSize = 18.sp) }
+                Button(onClick = { onDone(null, null) }) { Text("Close", fontSize = 18.sp) }
             }
             stage == CardStage.CROP && page != null && bubble != null -> CropView(
                 prefs = prefs,
@@ -151,7 +172,16 @@ fun CardFlow(
                     image = null
                     stage = CardStage.PREVIEW
                 },
-                onCancel = { onDone(null) },
+                onCancel = { onDone(null, null) },
+            )
+            stage == CardStage.EDIT -> EditView(
+                note = current,
+                askDefine = askDefine,
+                onApply = { edited ->
+                    current = edited
+                    stage = CardStage.PREVIEW
+                },
+                onCancel = { stage = CardStage.PREVIEW },
             )
             else -> PreviewView(
                 prefs = prefs,
@@ -161,8 +191,9 @@ fun CardFlow(
                 adding = adding,
                 problem = problem,
                 onRecrop = if (page != null && card.uses("image")) ({ stage = CardStage.CROP }) else null,
+                onEdit = { stage = CardStage.EDIT },
                 onAdd = ::requestAdd,
-                onCancel = { onDone(null) },
+                onCancel = { onDone(null, null) },
             )
         }
     }
@@ -294,6 +325,7 @@ private fun PreviewView(
     adding: Boolean,
     problem: String?,
     onRecrop: (() -> Unit)?,
+    onEdit: () -> Unit,
     onAdd: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -351,6 +383,7 @@ private fun PreviewView(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             OutlinedButton(onClick = onCancel, enabled = !adding) { Text("Cancel", fontSize = 18.sp) }
+            OutlinedButton(onClick = onEdit, enabled = !adding) { Text("Edit…", fontSize = 18.sp) }
             if (onRecrop != null) OutlinedButton(onClick = onRecrop, enabled = !adding) { Text("Picture…", fontSize = 18.sp) }
             Spacer(Modifier.weight(1f))
             Button(onClick = onAdd, enabled = !adding && audio != CardAudio.Checking) {
@@ -358,4 +391,236 @@ private fun PreviewView(
             }
         }
     }
+}
+
+/** Where the card editor's span selection is. */
+private enum class Picking { START, END }
+
+/** What the last lookup of the selection found. */
+private sealed interface SelectionLookup {
+    data object None : SelectionLookup
+    data object Looking : SelectionLookup
+    data class Dictionary(val term: String) : SelectionLookup
+    data object Missing : SelectionLookup
+    data object Asking : SelectionLookup
+    data object Ai : SelectionLookup
+    data class Failed(val message: String) : SelectionLookup
+}
+
+/**
+ * Changing a card before it goes: the span it's about in the sentence,
+ * and the inputs the fields are rendered from.
+ *
+ * The sentence is shown large; a tap on a character starts a new span
+ * there, the next tap ends it (either order). A finished span is looked
+ * up whole in the dictionary, and a match fills the word, reading and
+ * meaning; when there's none (a set phrase like 名の売れた), "Ask AI" asks
+ * for a reading and meaning in context instead. Every field stays
+ * editable either way. Clearing the span makes a sentence card.
+ */
+@Composable
+private fun EditView(
+    note: JSONObject,
+    askDefine: (suspend (String) -> DefineOutcome)?,
+    onApply: (JSONObject) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val sentence = note.optString("sentence")
+    val codepoints = sentence.codePointCount(0, sentence.length)
+    var start by remember { mutableIntStateOf(note.optInt("span_start").coerceIn(0, codepoints)) }
+    var end by remember { mutableIntStateOf(note.optInt("span_end").coerceIn(0, codepoints)) }
+    var picking by remember { mutableStateOf(Picking.START) }
+    var term by remember { mutableStateOf(note.optString("term")) }
+    var reading by remember { mutableStateOf(note.optString("reading")) }
+    var meaning by remember {
+        val glossary = note.optJSONArray("glossary")
+        mutableStateOf(if (glossary == null) "" else (0 until glossary.length()).joinToString("\n") { glossary.getString(it) })
+    }
+    var notes by remember { mutableStateOf(note.optString("ai")) }
+    var lookup by remember { mutableStateOf<SelectionLookup>(SelectionLookup.None) }
+
+    fun utf16(cp: Int) = sentence.offsetByCodePoints(0, cp.coerceIn(0, codepoints))
+    fun selection() = if (end > start) sentence.substring(utf16(start), utf16(end)) else ""
+
+    fun lookUpSelection() {
+        val text = selection()
+        if (text.isEmpty()) return
+        lookup = SelectionLookup.Looking
+        scope.launch {
+            val length = text.codePointCount(0, text.length)
+            val result = withContext(Dispatchers.IO) { runCatching { NativeCore.lookup(text, 0) }.getOrNull() }
+            // Only a match of the whole selection counts: anything shorter
+            // is what the reader is trying to get past.
+            val whole = result?.groups?.firstOrNull { it.length == length }
+            if (whole != null) {
+                term = whole.term
+                reading = whole.reading
+                meaning = whole.senses.joinToString("\n") { it.text }
+                lookup = SelectionLookup.Dictionary(whole.term)
+            } else {
+                term = text
+                lookup = SelectionLookup.Missing
+            }
+        }
+    }
+
+    fun askAi() {
+        val ask = askDefine ?: return
+        val text = selection()
+        if (text.isEmpty()) return
+        lookup = SelectionLookup.Asking
+        scope.launch {
+            lookup = when (val outcome = ask(text)) {
+                is DefineOutcome.Found -> {
+                    term = outcome.form.ifEmpty { text }
+                    reading = outcome.reading
+                    meaning = outcome.meaning
+                    SelectionLookup.Ai
+                }
+                is DefineOutcome.Failure -> SelectionLookup.Failed(outcome.message)
+            }
+        }
+    }
+
+    fun tap(cp: Int) {
+        if (picking == Picking.START) {
+            start = cp
+            end = cp + 1
+            picking = Picking.END
+        } else {
+            val a = minOf(start, cp)
+            val b = maxOf(start, cp) + 1
+            start = a
+            end = b
+            picking = Picking.START
+            lookUpSelection()
+        }
+    }
+
+    fun apply() {
+        val edited = JSONObject(note.toString())
+        val word = end > start
+        edited.put("kind", if (word) "word" else "sentence")
+        edited.put("term", if (word) term.trim() else sentence)
+        edited.put("reading", if (word) reading.trim() else "")
+        edited.put("span_start", if (word) start else 0)
+        edited.put("span_end", if (word) end else 0)
+        edited.put("glossary", JSONArray(meaning.lines().map { it.trim() }.filter { it.isNotEmpty() }))
+        edited.put("ai", notes)
+        onApply(edited)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScreenHeader("Edit card", onBack = onCancel)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                if (picking == Picking.END) "Now tap the last character." else "Tap the first character of what the card is about, then the last.",
+                fontSize = 16.sp,
+                color = Color.DarkGray,
+            )
+            SpanText(sentence, if (end > start) start until end else null, onCharTap = ::tap)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    when (val l = lookup) {
+                        SelectionLookup.None -> if (end > start) "Selected: ${selection()}" else "No span: a sentence card."
+                        SelectionLookup.Looking -> "Looking it up…"
+                        is SelectionLookup.Dictionary -> "From the dictionary: ${l.term}"
+                        SelectionLookup.Missing -> "Not in the dictionary."
+                        SelectionLookup.Asking -> "Asking the AI…"
+                        SelectionLookup.Ai -> "From the AI. Check it before adding."
+                        is SelectionLookup.Failed -> l.message
+                    },
+                    modifier = Modifier.weight(1f),
+                    fontSize = 16.sp,
+                )
+                if (askDefine != null && end > start) {
+                    OutlinedButton(onClick = ::askAi, enabled = lookup != SelectionLookup.Asking) { Text("Ask AI", fontSize = 16.sp) }
+                }
+                if (end > start) {
+                    OutlinedButton(onClick = {
+                        start = 0
+                        end = 0
+                        picking = Picking.START
+                        lookup = SelectionLookup.None
+                    }) { Text("Clear", fontSize = 16.sp) }
+                }
+            }
+            HorizontalDivider(color = Color.LightGray)
+            EditField("Word", term, enabled = end > start) { term = it }
+            EditField("Reading", reading, enabled = end > start) { reading = it }
+            EditField("Meaning (one sense per line)", meaning, singleLine = false) { meaning = it }
+            EditField("AI notes", notes, singleLine = false) { notes = it }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            OutlinedButton(onClick = onCancel) { Text("Cancel", fontSize = 18.sp) }
+            Spacer(Modifier.weight(1f))
+            Button(onClick = ::apply) { Text("Done", fontSize = 18.sp) }
+        }
+    }
+}
+
+@Composable
+private fun EditField(label: String, value: String, enabled: Boolean = true, singleLine: Boolean = true, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        enabled = enabled,
+        singleLine = singleLine,
+        minLines = if (singleLine) 1 else 2,
+        textStyle = TextStyle(fontSize = 18.sp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/**
+ * [text] large with [span] (codepoints) underlined and shaded; a tap
+ * reports the codepoint under the finger, as the bubble panel's text does.
+ */
+@Composable
+private fun SpanText(text: String, span: IntRange?, onCharTap: (Int) -> Unit) {
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val codepoints = text.codePointCount(0, text.length)
+    fun utf16(cp: Int) = text.offsetByCodePoints(0, cp.coerceIn(0, codepoints))
+    val annotated = buildAnnotatedString {
+        append(text)
+        if (span != null && !span.isEmpty()) {
+            addStyle(SpanStyle(background = Color(0xFFD8D8D8), textDecoration = TextDecoration.Underline), utf16(span.first), utf16(span.last + 1))
+        }
+    }
+    Text(
+        annotated,
+        fontSize = 30.sp,
+        lineHeight = 46.sp,
+        onTextLayout = { layout = it },
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(text) {
+                detectTapGestures { position ->
+                    val l = layout ?: return@detectTapGestures
+                    var u = 0
+                    var cp = 0
+                    while (u < text.length) {
+                        if (l.getBoundingBox(u).contains(position)) {
+                            onCharTap(cp)
+                            return@detectTapGestures
+                        }
+                        u += Character.charCount(text.codePointAt(u))
+                        cp++
+                    }
+                }
+            },
+    )
 }

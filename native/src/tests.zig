@@ -706,3 +706,43 @@ test "paragraphs from the page come back as sentence spans" {
         \\{"sentences":[{"block":0,"start":1,"end":9},{"block":0,"start":9,"end":17},{"block":1,"start":0,"end":4}]}
     , out.written());
 }
+
+test "a card selection's AI definition comes back and is then answered from the cache" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var scratch: Scratch = .{ .tmp = undefined };
+    try scratch.init();
+    defer scratch.tmp.cleanup();
+    const cache_path = try scratch.join(alloc, "ai-cache.sqlite3");
+    defer alloc.free(cache_path);
+
+    var helper: assistant.Assistant = .{ .alloc = alloc, .io = io };
+    try helper.openCache(cache_path);
+    defer helper.closeCache();
+
+    const q: assistant.Question = .{ .mode = .define, .provider = "anthropic", .api_key = "sk-test", .dialog = "名の売れた医者だ", .question = "名の売れた" };
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try helper.writePrepare(alloc, q, &out.writer);
+    const prepared = try std.json.parseFromSlice(struct { cached: bool, key: []const u8, body: []const u8 }, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    defer prepared.deinit();
+    try std.testing.expect(!prepared.value.cached);
+    try std.testing.expect(std.mem.indexOf(u8, prepared.value.body, "Expression: 名の売れた") != null);
+
+    const good = try anthropicBody(alloc,
+        \\{"reading":"なのうれた","meaning":"well-known","form":"名の売れる"}
+    );
+    defer alloc.free(good);
+    out.clearRetainingCapacity();
+    try helper.writeFinish(alloc, .{ .mode = .define, .provider = "anthropic", .status = 200, .body = good, .key = prepared.value.key }, &out.writer);
+    try std.testing.expectEqualStrings(
+        \\{"definition":{"reading":"なのうれた","meaning":"well-known","form":"名の売れる"}}
+    , out.written());
+
+    out.clearRetainingCapacity();
+    try helper.writePrepare(alloc, q, &out.writer);
+    const cached = try std.json.parseFromSlice(struct { cached: bool, definition: struct { meaning: []const u8 } }, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    defer cached.deinit();
+    try std.testing.expect(cached.value.cached);
+    try std.testing.expectEqualStrings("well-known", cached.value.definition.meaning);
+}

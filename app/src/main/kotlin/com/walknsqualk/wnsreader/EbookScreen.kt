@@ -173,6 +173,9 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
     var marks by remember { mutableStateOf<List<Bookmark>>(emptyList()) }
     var card by remember { mutableStateOf<JSONObject?>(null) }
     var cardFor by remember { mutableStateOf<Pair<String?, BubbleRef>?>(null) }
+    // The AI fallback for the card editor, captured with the bubble or
+    // sentence the card came from; null when AI is off.
+    var cardDefine by remember { mutableStateOf<(suspend (String) -> DefineOutcome)?>(null) }
     var textZoom by remember { mutableIntStateOf(prefs.ebookTextZoom) }
     var layout by remember { mutableStateOf(prefs.ebookLayout(path)) }
     // A bookmark whose chapter is loading: its sentence is selected once
@@ -434,6 +437,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
                     onAddCard = { request ->
                         card = CardMaker.noteInput(prefs, request, sentence, book.title, chapterIndex + 1)
                         cardFor = (if (request.kind == "word") request.term else null) to where
+                        cardDefine = if (prefs.aiEnabled) ({ text: String -> AiClient.define(context, prefs, aiQuestion(null), text) }) else null
                     },
                     onToggleBookmark = { word, wordStart ->
                         val existing = markHere
@@ -541,13 +545,15 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
                 page = null,
                 bubble = null,
                 note = note,
-                onDone = { message ->
+                askDefine = cardDefine,
+                onDone = { message, term ->
                     val made = cardFor
                     if (message != null && made != null && prefs.learnEnabled) {
-                        scope.launch(Dispatchers.IO) { Learner.card(made.first, made.second) }
+                        scope.launch(Dispatchers.IO) { Learner.card(term, made.second) }
                     }
                     card = null
                     cardFor = null
+                    cardDefine = null
                     notice = message
                 },
             )

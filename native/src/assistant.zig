@@ -18,6 +18,9 @@
 //!
 //! - `translate`: the translation and notes. Its prepare also hands back
 //!   `chat_key` and the follow-up conversation cached for it, if any.
+//! - `define`: the card editor's reading and meaning for a selection the
+//!   dictionary doesn't have (gw-yomi's `define`); `question` is the
+//!   selection and `dialog` its bubble or sentence. Cached once it parses.
 //! - `quiz`: study mode's guess-first question (gw-yomi's `quiz`). The
 //!   reply is parsed, shuffled and handed back as choices; it is cached
 //!   only once it parses, so a reply that broke the format is asked for
@@ -36,11 +39,12 @@ const yomi = @import("gw_yomi");
 const ai = yomi.ai;
 const ai_cache = yomi.ai_cache;
 const quiz = yomi.quiz;
+const define = yomi.define;
 const chat = yomi.chat;
 const learn = yomi.learn;
 const study = @import("study.zig");
 
-pub const Mode = enum { translate, quiz, chat };
+pub const Mode = enum { translate, quiz, chat, define };
 
 /// What the panel asks. Mirrors the settings screen plus the bubble.
 pub const Question = struct {
@@ -75,7 +79,7 @@ pub const Question = struct {
     translation: []const u8 = "",
     /// `chat`: the conversation so far, oldest first.
     history: []const chat.Turn = &.{},
-    /// `chat`: the new question.
+    /// `chat`: the new question. `define`: the selection to define.
     question: []const u8 = "",
 };
 
@@ -158,6 +162,12 @@ pub const Assistant = struct {
                 .level = level,
                 .unfamiliar = q.unfamiliar,
             }),
+            .define => try define.buildPrompt(alloc, .{
+                .text = q.question,
+                .sentence = q.dialog,
+                .medium = ai.Medium.parse(q.medium),
+                .level = level,
+            }),
             .chat => try chat.buildPrompt(alloc, .{
                 .dialog = q.dialog,
                 .medium = ai.Medium.parse(q.medium),
@@ -207,6 +217,16 @@ pub const Assistant = struct {
                     try s.endObject();
                     return;
                 } else |_| {},
+                .define => if (define.parse(alloc, answer)) |parsed| {
+                    var d = parsed;
+                    defer d.deinit();
+                    try s.objectField("cached");
+                    try s.write(true);
+                    try s.objectField("definition");
+                    try s.write(.{ .reading = d.reading, .meaning = d.meaning, .form = d.form });
+                    try s.endObject();
+                    return;
+                } else |_| {},
                 .chat => unreachable,
             };
         }
@@ -233,7 +253,7 @@ pub const Assistant = struct {
     /// by mode: `{answer}` (`translate`, also cached), `{quiz: {choices,
     /// points}}` (`quiz`), `{answer, points: [{item, category, note}]}`
     /// (`chat`, the turn appended to the cached conversation and its
-    /// points logged).
+    /// points logged), `{definition: {reading, meaning, form}}` (`define`).
     pub fn writeFinish(self: *Assistant, alloc: std.mem.Allocator, r: Reply, w: *std.Io.Writer) !void {
         const provider = ai.Provider.parse(r.provider) orelse return error.UnknownProvider;
         const answer = try ai.parseAnswer(alloc, provider, r.status, r.body);
@@ -270,6 +290,16 @@ pub const Assistant = struct {
                 try s.beginObject();
                 try self.writeQuiz(&s, &qz);
                 try s.endObject();
+            },
+            .define => {
+                var d = define.parse(alloc, text) catch {
+                    const msg = try std.fmt.allocPrint(alloc, "Couldn't read the definition. The model said:\n\n{s}", .{text[0..@min(text.len, 600)]});
+                    defer alloc.free(msg);
+                    return s.write(.{ .failure = msg });
+                };
+                defer d.deinit();
+                if (parseKey(r.key)) |k| self.store(k, text, meta);
+                try s.write(.{ .definition = .{ .reading = d.reading, .meaning = d.meaning, .form = d.form } });
             },
             .chat => {
                 var reply = try chat.parse(alloc, text);

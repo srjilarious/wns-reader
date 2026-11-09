@@ -184,6 +184,9 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
     // The term the card in progress is for (null for a sentence card) and
     // the bubble it came from, for the learner log's `card` event.
     var cardFor by remember { mutableStateOf<Pair<String?, BubbleRef>?>(null) }
+    // The AI fallback for the card editor, captured with the bubble or
+    // sentence the card came from; null when AI is off.
+    var cardDefine by remember { mutableStateOf<(suspend (String) -> DefineOutcome)?>(null) }
     var studying by remember { mutableStateOf(prefs.studyMode && prefs.learnEnabled) }
     var notice by remember { mutableStateOf<String?>(null) }
     var marks by remember { mutableStateOf<List<Bookmark>>(emptyList()) }
@@ -368,6 +371,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
                     onAddCard = { request ->
                         card = CardMaker.noteInput(prefs, request, bubble.text, book.title, index + 1) to bubble
                         cardFor = (if (request.kind == "word") request.term else null) to where
+                        cardDefine = if (prefs.aiEnabled) ({ text: String -> AiClient.define(context, prefs, aiQuestion(null), text) }) else null
                     },
                     onToggleBookmark = { word, wordStart ->
                         val existing = markHere
@@ -447,14 +451,18 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
                     page = current,
                     bubble = cardBubble,
                     note = note,
-                    onDone = { message ->
+                    askDefine = cardDefine,
+                    onDone = { message, term ->
                         // A message means the card went in; null, cancelled.
+                        // The word is the one the card ended up about, after
+                        // any editing.
                         val made = cardFor
                         if (message != null && made != null && prefs.learnEnabled) {
-                            scope.launch(Dispatchers.IO) { Learner.card(made.first, made.second) }
+                            scope.launch(Dispatchers.IO) { Learner.card(term, made.second) }
                         }
                         card = null
                         cardFor = null
+                        cardDefine = null
                         notice = message
                     },
                 )

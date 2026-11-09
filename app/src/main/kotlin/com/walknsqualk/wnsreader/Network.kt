@@ -130,6 +130,13 @@ data class AiQuestion(
     val medium: String = "manga",
 )
 
+/** What [AiClient.define] found for a card's selection. [form] is its dictionary form, or empty. */
+sealed interface DefineOutcome {
+    data class Found(val reading: String, val meaning: String, val form: String) : DefineOutcome
+
+    data class Failure(val message: String) : DefineOutcome
+}
+
 /**
  * Asks the configured provider about a bubble: native/src/assistant.zig
  * builds the request (or answers from the cache), OkHttp sends it, and
@@ -174,6 +181,26 @@ object AiClient {
                 AiOutcome.QuizReady(Quiz.from(ex.finished.getJSONObject("quiz")), cached = false)
             } else {
                 AiOutcome.Failure(ex.finished.getString("failure"))
+            }
+        }
+    }
+
+    /**
+     * The card editor's reading and meaning for [text], a selection of
+     * [AiQuestion.dialog] the dictionary doesn't have (gw-yomi's `define`).
+     */
+    suspend fun define(context: Context, prefs: Prefs, q: AiQuestion, text: String): DefineOutcome {
+        val question = baseQuestion(prefs, q, "define", useCache = prefs.aiUseCache)
+            .put("question", text)
+            .put("level", prefs.learnLevel)
+        fun from(d: JSONObject) = DefineOutcome.Found(d.optString("reading"), d.optString("meaning"), d.optString("form"))
+        return when (val ex = exchange(context, prefs, question, finishExtras(q, "define"))) {
+            is Exchange.Failed -> DefineOutcome.Failure(ex.message)
+            is Exchange.Cached -> from(ex.prepared.getJSONObject("definition"))
+            is Exchange.Finished -> if (ex.finished.has("definition")) {
+                from(ex.finished.getJSONObject("definition"))
+            } else {
+                DefineOutcome.Failure(ex.finished.getString("failure"))
             }
         }
     }
