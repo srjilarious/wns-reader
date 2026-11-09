@@ -128,6 +128,31 @@ class Prefs(context: Context) {
 
     fun hasPosition(bookPath: String): Boolean = prefs.contains("page:$bookPath")
 
+    /**
+     * Where an ebook was left: the spine index of the chapter and the
+     * paragraph at the top of the page, or null for a book never opened.
+     * A paragraph, not a page number, so a different text size or screen
+     * still lands on the same text.
+     */
+    fun ebookPosition(bookPath: String): EbookPosition? {
+        val parts = prefs.getString("epub:$bookPath", null)?.split(':') ?: return null
+        val chapter = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        return EbookPosition(chapter, parts.getOrNull(1)?.toIntOrNull() ?: 0)
+    }
+
+    fun setEbookPosition(bookPath: String, position: EbookPosition) =
+        putString("epub:$bookPath", "${position.chapter}:${position.block}")
+
+    /** The WebView's text zoom for ebooks, in percent. */
+    var ebookTextZoom: Int
+        get() = int("ebook_text_zoom", 100)
+        set(value) = putInt("ebook_text_zoom", value)
+
+    /** "auto" (the book's own writing mode), "vertical" or "horizontal", per book. */
+    fun ebookLayout(bookPath: String): String = string("epub_layout:$bookPath", "auto")
+
+    fun setEbookLayout(bookPath: String, layout: String) = putString("epub_layout:$bookPath", layout)
+
     /** "rank" (lower is more common) or "count" -- see gw-yomi's `FrequencyOrder`. */
     var frequencyOrder: String
         get() = string("frequency_order", "rank")

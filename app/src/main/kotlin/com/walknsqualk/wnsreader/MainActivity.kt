@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 sealed interface Screen {
     data class Library(val dir: String) : Screen
     data class Reader(val path: String) : Screen
+    data class Ebook(val path: String) : Screen
     data object Dictionaries : Screen
     data object Settings : Screen
     data object Diagnostics : Screen
@@ -91,11 +92,13 @@ private fun App(prefs: Prefs, onRequestAllFiles: () -> Unit) {
             onRequestAllFiles = onRequestAllFiles,
             onOpenFolder = { push(Screen.Library(it)) },
             onOpenBook = { push(Screen.Reader(it)) },
+            onOpenEbook = { push(Screen.Ebook(it)) },
             onUp = { pop() },
             onDictionaries = { push(Screen.Dictionaries) },
             onSettings = { push(Screen.Settings) },
         )
         is Screen.Reader -> ReaderScreen(path = screen.path, prefs = prefs, onBack = { pop() })
+        is Screen.Ebook -> EbookScreen(path = screen.path, prefs = prefs, onBack = { pop() })
         Screen.Dictionaries -> DictionariesScreen(prefs = prefs, onBack = { pop() })
         Screen.Settings -> SettingsScreen(prefs = prefs, onBack = { pop() }, onDiagnostics = { push(Screen.Diagnostics) })
         Screen.Diagnostics -> DiagnosticsScreen(onBack = { pop() })

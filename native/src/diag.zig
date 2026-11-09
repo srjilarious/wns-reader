@@ -26,7 +26,7 @@ const builtin = @import("builtin");
 const yomi = @import("gw_yomi");
 const sqlite = yomi.sqlite;
 
-pub const version = "0.2.0";
+pub const version = "0.3.0";
 
 /// The comic archive the archive check opens: two PNG pages stored out
 /// of order and a stub mokuro sidecar. See testdata/make_probe_cbz.py.

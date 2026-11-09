@@ -30,6 +30,8 @@ const c = @import("android_c");
 const diag = @import("diag.zig");
 const library = @import("library.zig");
 const Book = @import("book.zig").Book;
+const ebook = @import("ebook.zig");
+const Ebook = ebook.Ebook;
 const dictionaries = @import("dictionaries.zig");
 const assistant = @import("assistant.zig");
 const cards = @import("cards.zig");
@@ -47,7 +49,8 @@ const LogPriority = enum(c_int) { debug = 3, info = 4, warn = 5, err = 6, fatal 
 const gpa = std.heap.c_allocator;
 
 var threaded: std.Io.Threaded = undefined;
-var books: BookTable = .{};
+var books: HandleTable(Book) = .{};
+var ebooks: HandleTable(Ebook) = .{};
 var dicts: dictionaries.Library = undefined;
 var helper: assistant.Assistant = undefined;
 var marks: bookmarks.Store = undefined;
@@ -174,6 +177,64 @@ export fn Java_com_walknsqualk_wnsreader_NativeCore_blockAt(_: *c.JNIEnv, _: c.j
     defer books.release(id);
     const block = book.blockAt(@intCast(@max(index, 0)), x, y) orelse return -1;
     return @intCast(block);
+}
+
+// ---- ebooks ---------------------------------------------------------------------
+
+/// `openEpub(path: ByteArray): ByteArray` -- see `Ebook.writeInfo`.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_openEpub(env: *c.JNIEnv, _: c.jclass, path_array: c.jbyteArray) c.jbyteArray {
+    const path = readByteArray(env, path_array) catch |err| return errorJson(env, err);
+    defer gpa.free(path);
+
+    const book = Ebook.open(gpa, io(), path) catch |err| return errorJson(env, err);
+    const id = ebooks.add(book) catch |err| {
+        book.close();
+        return errorJson(env, err);
+    };
+
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    book.writeInfo(id, &out.writer) catch |err| return errorJson(env, err);
+    return newByteArray(env, out.written());
+}
+
+/// `closeEpub(book: Int)`.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_closeEpub(_: *c.JNIEnv, _: c.jclass, id: c.jint) void {
+    ebooks.close(id);
+}
+
+/// `epubResource(book: Int, path: ByteArray): ByteArray?` -- the bytes of
+/// one file in the book, or null when the book is gone or has no such file.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_epubResource(env: *c.JNIEnv, _: c.jclass, id: c.jint, path_array: c.jbyteArray) c.jbyteArray {
+    const book = ebooks.acquire(id) orelse return null;
+    defer ebooks.release(id);
+    const path = readByteArray(env, path_array) catch return null;
+    defer gpa.free(path);
+    const bytes = book.read(gpa, path) catch |err| {
+        std.log.warn("epub {s}: {s}", .{ path, @errorName(err) });
+        return null;
+    };
+    defer gpa.free(bytes);
+    return newByteArray(env, bytes);
+}
+
+/// `epubMediaType(book: Int, path: ByteArray): ByteArray` -- the type to
+/// serve that file with (UTF-8 text, not JSON).
+export fn Java_com_walknsqualk_wnsreader_NativeCore_epubMediaType(env: *c.JNIEnv, _: c.jclass, id: c.jint, path_array: c.jbyteArray) c.jbyteArray {
+    const path = readByteArray(env, path_array) catch return newByteArray(env, "application/octet-stream");
+    defer gpa.free(path);
+    const book = ebooks.acquire(id) orelse return newByteArray(env, "application/octet-stream");
+    defer ebooks.release(id);
+    return newByteArray(env, book.mediaType(path));
+}
+
+/// `splitSentences(blocks: ByteArray): ByteArray` -- see `ebook.writeSentences`.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_splitSentences(env: *c.JNIEnv, _: c.jclass, json_array: c.jbyteArray) c.jbyteArray {
+    return jsonCall(ebook.SplitInput, env, json_array, splitSentences);
+}
+
+fn splitSentences(in: ebook.SplitInput, w: *std.Io.Writer) anyerror!void {
+    return ebook.writeSentences(gpa, in, w);
 }
 
 // ---- dictionaries ------------------------------------------------------------
@@ -464,65 +525,68 @@ fn newBox(env: *c.JNIEnv, box: cards.Rect) c.jintArray {
 
 // ---- book handles --------------------------------------------------------------
 
-/// Open books by id, reference-counted so that closing a book another
-/// thread is still reading from waits for that read to finish.
-const BookTable = struct {
-    mutex: std.Io.Mutex = .init,
-    entries: std.AutoHashMapUnmanaged(c.jint, Slot) = .empty,
-    next_id: c.jint = 1,
+/// Open books (manga or EPUB) by id, reference-counted so that closing a
+/// book another thread is still reading from waits for that read to
+/// finish. `T` needs a `close`.
+fn HandleTable(comptime T: type) type {
+    return struct {
+        mutex: std.Io.Mutex = .init,
+        entries: std.AutoHashMapUnmanaged(c.jint, Slot) = .empty,
+        next_id: c.jint = 1,
 
-    const Slot = struct {
-        book: *Book,
-        refs: u32 = 0,
-        closing: bool = false,
+        const Slot = struct {
+            book: *T,
+            refs: u32 = 0,
+            closing: bool = false,
+        };
+
+        fn add(self: *@This(), book: *T) !c.jint {
+            self.mutex.lockUncancelable(io());
+            defer self.mutex.unlock(io());
+            const id = self.next_id;
+            try self.entries.put(gpa, id, .{ .book = book });
+            self.next_id += 1;
+            return id;
+        }
+
+        fn acquire(self: *@This(), id: c.jint) ?*T {
+            self.mutex.lockUncancelable(io());
+            defer self.mutex.unlock(io());
+            const slot = self.entries.getPtr(id) orelse return null;
+            if (slot.closing) return null;
+            slot.refs += 1;
+            return slot.book;
+        }
+
+        fn release(self: *@This(), id: c.jint) void {
+            self.mutex.lockUncancelable(io());
+            const slot = self.entries.getPtr(id) orelse {
+                self.mutex.unlock(io());
+                return;
+            };
+            slot.refs -= 1;
+            const done = slot.closing and slot.refs == 0;
+            const book = slot.book;
+            if (done) _ = self.entries.remove(id);
+            self.mutex.unlock(io());
+            if (done) book.close();
+        }
+
+        fn close(self: *@This(), id: c.jint) void {
+            self.mutex.lockUncancelable(io());
+            const slot = self.entries.getPtr(id) orelse {
+                self.mutex.unlock(io());
+                return;
+            };
+            slot.closing = true;
+            const done = slot.refs == 0;
+            const book = slot.book;
+            if (done) _ = self.entries.remove(id);
+            self.mutex.unlock(io());
+            if (done) book.close();
+        }
     };
-
-    fn add(self: *BookTable, book: *Book) !c.jint {
-        self.mutex.lockUncancelable(io());
-        defer self.mutex.unlock(io());
-        const id = self.next_id;
-        try self.entries.put(gpa, id, .{ .book = book });
-        self.next_id += 1;
-        return id;
-    }
-
-    fn acquire(self: *BookTable, id: c.jint) ?*Book {
-        self.mutex.lockUncancelable(io());
-        defer self.mutex.unlock(io());
-        const slot = self.entries.getPtr(id) orelse return null;
-        if (slot.closing) return null;
-        slot.refs += 1;
-        return slot.book;
-    }
-
-    fn release(self: *BookTable, id: c.jint) void {
-        self.mutex.lockUncancelable(io());
-        const slot = self.entries.getPtr(id) orelse {
-            self.mutex.unlock(io());
-            return;
-        };
-        slot.refs -= 1;
-        const done = slot.closing and slot.refs == 0;
-        const book = slot.book;
-        if (done) _ = self.entries.remove(id);
-        self.mutex.unlock(io());
-        if (done) book.close();
-    }
-
-    fn close(self: *BookTable, id: c.jint) void {
-        self.mutex.lockUncancelable(io());
-        const slot = self.entries.getPtr(id) orelse {
-            self.mutex.unlock(io());
-            return;
-        };
-        slot.closing = true;
-        const done = slot.refs == 0;
-        const book = slot.book;
-        if (done) _ = self.entries.remove(id);
-        self.mutex.unlock(io());
-        if (done) book.close();
-    }
-};
+}
 
 // ---- JNI helpers ------------------------------------------------------------
 

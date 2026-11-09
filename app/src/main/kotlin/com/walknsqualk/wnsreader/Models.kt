@@ -21,7 +21,7 @@ internal inline fun <T> JSONArray.map(transform: (Int) -> T): List<T> = (0 until
 
 internal fun JSONArray.strings(): List<String> = map { getString(it) }
 
-enum class EntryKind { FOLDER, BOOK, ARCHIVE }
+enum class EntryKind { FOLDER, BOOK, ARCHIVE, EPUB }
 
 data class LibraryEntry(val name: String, val path: String, val kind: EntryKind, val ocr: Boolean) {
     companion object {
@@ -208,6 +208,53 @@ data class InstallProgress(val slot: String, val phase: String, val done: Int, v
         fun from(json: JSONObject): InstallProgress {
             json.orThrow()
             return InstallProgress(json.getString("slot"), json.getString("phase"), json.getInt("done"), json.getInt("total"))
+        }
+    }
+}
+
+/** A chapter (spine index) and the paragraph at the top of its page. */
+data class EbookPosition(val chapter: Int, val block: Int)
+
+data class EpubTocEntry(val title: String, val path: String, val fragment: String, val depth: Int, val spine: Int)
+
+/** An open EPUB (native/src/ebook.zig `writeInfo`). [spine] holds zip paths. */
+data class EpubInfo(
+    val id: Int,
+    val title: String,
+    val author: String,
+    val rtl: Boolean,
+    val spine: List<String>,
+    val toc: List<EpubTocEntry>,
+) {
+    companion object {
+        fun from(json: JSONObject): EpubInfo {
+            json.orThrow()
+            val spine = json.getJSONArray("spine")
+            val toc = json.getJSONArray("toc")
+            return EpubInfo(
+                id = json.getInt("book"),
+                title = json.getString("title"),
+                author = json.optString("author"),
+                rtl = json.optString("direction") == "rtl",
+                spine = spine.map { spine.getJSONObject(it).getString("path") },
+                toc = toc.map { i ->
+                    val t = toc.getJSONObject(i)
+                    EpubTocEntry(t.getString("title"), t.getString("path"), t.optString("fragment"), t.optInt("depth"), t.optInt("spine", -1))
+                },
+            )
+        }
+    }
+}
+
+/** A sentence of a chapter: paragraph [block], codepoints [start] until [end]. */
+data class SentenceSpan(val block: Int, val start: Int, val end: Int) {
+    companion object {
+        fun listFrom(json: JSONObject): List<SentenceSpan> {
+            val list = json.orThrow().getJSONArray("sentences")
+            return list.map { i ->
+                val s = list.getJSONObject(i)
+                SentenceSpan(s.getInt("block"), s.getInt("start"), s.getInt("end"))
+            }
         }
     }
 }

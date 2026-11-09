@@ -68,13 +68,16 @@ private enum class CardStage { CROP, PREVIEW }
  * field takes one), then check every field before it goes to AnkiDroid.
  * [note] is the card as [CardMaker.noteInput] built it. [onDone] gets a
  * message for the reader to show, or null when cancelled.
+ *
+ * With no [page] (a card from an ebook) there is nothing to frame: the
+ * picture field stays empty and the flow starts at the preview.
  */
 @Composable
 fun CardFlow(
     prefs: Prefs,
     bookId: Int,
-    page: LoadedPage,
-    bubble: Block,
+    page: LoadedPage?,
+    bubble: Block?,
     note: JSONObject,
     onDone: (String?) -> Unit,
 ) {
@@ -83,7 +86,7 @@ fun CardFlow(
     val rendered = remember(note) { runCatching { CardMaker.render(note) } }
     val card = rendered.getOrNull()
 
-    var stage by remember { mutableStateOf(if (card?.uses("image") == true) CardStage.CROP else CardStage.PREVIEW) }
+    var stage by remember { mutableStateOf(if (page != null && card?.uses("image") == true) CardStage.CROP else CardStage.PREVIEW) }
     var image by remember { mutableStateOf<ByteArray?>(null) }
     var audio by remember { mutableStateOf<CardAudio>(CardAudio.Off) }
     var adding by remember { mutableStateOf(false) }
@@ -135,7 +138,7 @@ fun CardFlow(
                 Text("Couldn't build the card: ${rendered.exceptionOrNull()?.message}", fontSize = 18.sp)
                 Button(onClick = { onDone(null) }) { Text("Close", fontSize = 18.sp) }
             }
-            stage == CardStage.CROP -> CropView(
+            stage == CardStage.CROP && page != null && bubble != null -> CropView(
                 prefs = prefs,
                 bookId = bookId,
                 page = page,
@@ -157,7 +160,7 @@ fun CardFlow(
                 audio = audio,
                 adding = adding,
                 problem = problem,
-                onRecrop = if (card.uses("image")) ({ stage = CardStage.CROP }) else null,
+                onRecrop = if (page != null && card.uses("image")) ({ stage = CardStage.CROP }) else null,
                 onAdd = ::requestAdd,
                 onCancel = { onDone(null) },
             )

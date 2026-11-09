@@ -124,8 +124,10 @@ data class AiQuestion(
     val highlight: String?,
     val title: String?,
     val page: Int?,
-    /** The bubble's OCR block, for the learner log. */
+    /** The bubble's OCR block (an ebook's sentence index), for the learner log. */
     val block: Int? = null,
+    /** "manga", or "novel" for an ebook's sentence: see gw-yomi's `ai.Medium`. */
+    val medium: String = "manga",
 )
 
 /**
@@ -220,6 +222,7 @@ object AiClient {
             .put("api_key", prefs.aiKey(provider.id))
             .put("style", prefs.aiStyle)
             .put("dialog", q.dialog)
+            .put("medium", q.medium)
             .put("use_cache", useCache)
         if (prefs.aiIncludeNeighbors) {
             q.previous?.let { question.put("previous", it) }

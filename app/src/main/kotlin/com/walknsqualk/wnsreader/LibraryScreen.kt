@@ -39,7 +39,7 @@ import java.io.File
 
 /**
  * One directory under the books folder: subfolders to browse into, then
- * books (image folders and archives) to open. The root is /sdcard/Manga.
+ * books (image folders, archives and EPUBs) to open. The root is /sdcard/Manga.
  */
 @Composable
 fun LibraryScreen(
@@ -49,6 +49,7 @@ fun LibraryScreen(
     onRequestAllFiles: () -> Unit,
     onOpenFolder: (String) -> Unit,
     onOpenBook: (String) -> Unit,
+    onOpenEbook: (String) -> Unit,
     onUp: () -> Unit,
     onDictionaries: () -> Unit,
     onSettings: () -> Unit,
@@ -62,7 +63,7 @@ fun LibraryScreen(
             TextButton(onClick = onSettings) { Text("Settings", fontSize = 18.sp) }
         }
         AllFilesGate(onRequestAllFiles) {
-            Listing(dir, prefs, onOpenFolder, onOpenBook)
+            Listing(dir, prefs, onOpenFolder, onOpenBook, onOpenEbook)
         }
     }
 }
@@ -75,7 +76,7 @@ private sealed interface ListingState {
 }
 
 @Composable
-private fun Listing(dir: String, prefs: Prefs, onOpenFolder: (String) -> Unit, onOpenBook: (String) -> Unit) {
+private fun Listing(dir: String, prefs: Prefs, onOpenFolder: (String) -> Unit, onOpenBook: (String) -> Unit, onOpenEbook: (String) -> Unit) {
     var reload by remember { mutableIntStateOf(0) }
     var state by remember(dir) { mutableStateOf<ListingState>(ListingState.Loading) }
 
@@ -96,7 +97,7 @@ private fun Listing(dir: String, prefs: Prefs, onOpenFolder: (String) -> Unit, o
         ListingState.Loading -> Text("Loading…", modifier = Modifier.padding(32.dp), fontSize = 18.sp)
         ListingState.Missing -> Column(modifier = Modifier.padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("$dir doesn't exist yet.", fontSize = 20.sp)
-            Text("Books go there: CBZ files, or folders of page images with their .mokuro file beside them.", fontSize = 18.sp)
+            Text("Books go there: CBZ files, folders of page images with their .mokuro file beside them, or EPUBs.", fontSize = 18.sp)
             Button(onClick = {
                 File(dir).mkdirs()
                 reload++
@@ -109,7 +110,11 @@ private fun Listing(dir: String, prefs: Prefs, onOpenFolder: (String) -> Unit, o
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(current.entries, key = { it.path }) { entry ->
                     EntryRow(entry, prefs) {
-                        if (entry.kind == EntryKind.FOLDER) onOpenFolder(entry.path) else onOpenBook(entry.path)
+                        when (entry.kind) {
+                            EntryKind.FOLDER -> onOpenFolder(entry.path)
+                            EntryKind.EPUB -> onOpenEbook(entry.path)
+                            EntryKind.BOOK, EntryKind.ARCHIVE -> onOpenBook(entry.path)
+                        }
                     }
                     HorizontalDivider(color = Color.LightGray)
                 }
@@ -133,6 +138,7 @@ private fun EntryRow(entry: LibraryEntry, prefs: Prefs, onClick: () -> Unit) {
             when (entry.kind) {
                 EntryKind.FOLDER -> "▸"
                 EntryKind.BOOK, EntryKind.ARCHIVE -> "■"
+                EntryKind.EPUB -> "▤"
             },
             modifier = Modifier.width(24.dp),
             fontSize = 22.sp,
@@ -145,7 +151,9 @@ private fun EntryRow(entry: LibraryEntry, prefs: Prefs, onClick: () -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (entry.kind != EntryKind.FOLDER && prefs.hasPosition(entry.path)) {
+            if (entry.kind == EntryKind.EPUB) {
+                prefs.ebookPosition(entry.path)?.let { Text("chapter ${it.chapter + 1}", fontSize = 16.sp, color = Color.DarkGray) }
+            } else if (entry.kind != EntryKind.FOLDER && prefs.hasPosition(entry.path)) {
                 Text("page ${prefs.lastPage(entry.path) + 1}", fontSize = 16.sp, color = Color.DarkGray)
             }
         }

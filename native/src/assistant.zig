@@ -54,6 +54,9 @@ pub const Question = struct {
     /// Empty means `ai.default_style`.
     style: []const u8 = "",
     dialog: []const u8,
+    /// "manga" (an OCR'd bubble, the default) or "novel" (a sentence of an
+    /// EPUB, with `page` its chapter): see gw-yomi's `ai.Medium`.
+    medium: []const u8 = "manga",
     previous: ?[]const u8 = null,
     next: ?[]const u8 = null,
     highlight: ?[]const u8 = null,
@@ -140,6 +143,7 @@ pub const Assistant = struct {
         const prompt = switch (q.mode) {
             .translate => try ai.buildPrompt(alloc, if (q.style.len > 0) q.style else ai.default_style, .{
                 .dialog = q.dialog,
+                .medium = ai.Medium.parse(q.medium),
                 .highlight = q.highlight,
                 .previous = q.previous,
                 .next = q.next,
@@ -148,6 +152,7 @@ pub const Assistant = struct {
             }),
             .quiz => try quiz.buildPrompt(alloc, .{
                 .dialog = q.dialog,
+                .medium = ai.Medium.parse(q.medium),
                 .previous = q.previous,
                 .next = q.next,
                 .level = level,
@@ -155,6 +160,7 @@ pub const Assistant = struct {
             }),
             .chat => try chat.buildPrompt(alloc, .{
                 .dialog = q.dialog,
+                .medium = ai.Medium.parse(q.medium),
                 .previous = q.previous,
                 .next = q.next,
                 .translation = q.translation,

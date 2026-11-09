@@ -1,0 +1,69 @@
+/* Copyright (c) 2026 Jeff DeWall */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* The ebook screen's pagination and highlights, injected after the
+   book's own stylesheets (EbookScreen.kt serves it as /__wns/reader.css).
+   reader.js adds the `wns` class and the --wns-* sizes once the chapter
+   has loaded, so nothing here applies before the script runs. */
+
+html.wns {
+  margin: 0 !important;
+  padding: 0 !important;
+  width: var(--wns-w) !important;
+  height: var(--wns-h) !important;
+  overflow: hidden !important;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  background: #fff;
+}
+
+html.wns body {
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  padding: var(--wns-m) !important;
+  column-gap: calc(2 * var(--wns-m)) !important;
+  column-fill: auto !important;
+  max-width: none !important;
+  max-height: none !important;
+}
+
+/* Horizontal text: one screen-wide column per page, left to right. */
+html.wns.wns-h body {
+  height: var(--wns-h) !important;
+  width: auto !important;
+  column-width: calc(var(--wns-w) - 2 * var(--wns-m)) !important;
+}
+
+/* Vertical text: one screen-tall column per page, top to bottom. */
+html.wns.wns-v body {
+  width: var(--wns-w) !important;
+  height: auto !important;
+  column-width: calc(var(--wns-h) - 2 * var(--wns-m)) !important;
+}
+
+html.wns img,
+html.wns svg,
+html.wns video {
+  max-width: calc(var(--wns-w) - 2 * var(--wns-m)) !important;
+  max-height: calc(var(--wns-h) - 2 * var(--wns-m)) !important;
+  object-fit: contain;
+  break-inside: avoid;
+}
+
+/* The selected sentence, and study mode's word marks: the same looks as
+   the bubble panel's (underlined new words, shaded ones that needed
+   help), which read well on e-ink. */
+::highlight(wns-sel) {
+  background-color: rgba(0, 0, 0, 0.16);
+}
+
+::highlight(wns-unknown) {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+}
+
+::highlight(wns-learning) {
+  background-color: rgba(0, 0, 0, 0.07);
+}

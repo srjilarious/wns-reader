@@ -1,6 +1,6 @@
 .{
     .name = .wns_core,
-    .version = "0.2.0",
+    .version = "0.3.0",
     .fingerprint = 0x65020d7e36034d8e,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{

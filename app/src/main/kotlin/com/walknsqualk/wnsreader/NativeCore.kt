@@ -29,6 +29,11 @@ object NativeCore {
     @JvmStatic private external fun readPage(book: Int, index: Int): ByteArray?
     @JvmStatic private external fun pageText(book: Int, index: Int): ByteArray
     @JvmStatic private external fun blockAt(book: Int, index: Int, x: Int, y: Int): Int
+    @JvmStatic private external fun openEpub(path: ByteArray): ByteArray
+    @JvmStatic private external fun closeEpub(book: Int)
+    @JvmStatic private external fun epubResource(book: Int, path: ByteArray): ByteArray?
+    @JvmStatic private external fun epubMediaType(book: Int, path: ByteArray): ByteArray
+    @JvmStatic private external fun splitSentences(blocks: ByteArray): ByteArray
     @JvmStatic private external fun openDictionaries(root: ByteArray, order: ByteArray): ByteArray
     @JvmStatic private external fun dictionaryStatus(): ByteArray
     @JvmStatic private external fun lookup(text: ByteArray, at: Int): ByteArray
@@ -76,6 +81,21 @@ object NativeCore {
 
     /** The OCR bubble under image pixel (x, y), or null. */
     fun bubbleAt(book: Int, index: Int, x: Int, y: Int): Int? = blockAt(book, index, x, y).takeIf { it >= 0 }
+
+    // EPUBs (native/src/ebook.zig). Paths are zip paths inside the book.
+
+    fun openEbook(path: String): EpubInfo = EpubInfo.from(openEpub(path.utf8()).json())
+
+    fun closeEbook(book: Int) = closeEpub(book)
+
+    /** One file of the book, or null if it has none at [path]. */
+    fun ebookFile(book: Int, path: String): ByteArray? = epubResource(book, path.utf8())
+
+    fun ebookMediaType(book: Int, path: String): String = epubMediaType(book, path.utf8()).toString(Charsets.UTF_8)
+
+    /** [blocks] (a chapter's paragraphs) split into sentences by gw-yomi. */
+    fun sentences(blocks: List<String>): List<SentenceSpan> =
+        SentenceSpan.listFrom(splitSentences(JSONObject().put("blocks", org.json.JSONArray(blocks)).toString().utf8()).json())
 
     fun openDictionaries(root: String, order: String): DictionaryStatus =
         DictionaryStatus.from(openDictionaries(root.utf8(), order.utf8()).json())

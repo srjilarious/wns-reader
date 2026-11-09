@@ -10,10 +10,12 @@ const library = @import("library.zig");
 const Book = @import("book.zig").Book;
 const dictionaries = @import("dictionaries.zig");
 const bookmarks = @import("bookmarks.zig");
+const ebook = @import("ebook.zig");
 
 const probe_cbz = @embedFile("probe_cbz");
 const mini_dict_zip = @embedFile("mini_dict_zip");
 const mini_freq_zip = @embedFile("mini_freq_zip");
+const mini_epub = @embedFile("mini_epub");
 
 test {
     _ = diag;
@@ -648,4 +650,59 @@ test "bookmarks without an open database say so" {
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     try std.testing.expectError(error.NoDatabase, store.writeList(.{ .book = "x.cbz" }, &out.writer));
+}
+
+test "an epub opens with its title, spine and TOC, and serves its files" {
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+    var scratch: Scratch = .{ .tmp = undefined };
+    try scratch.init();
+    defer scratch.tmp.cleanup();
+    try scratch.tmp.dir.writeFile(io, .{ .sub_path = "neko.epub", .data = mini_epub });
+    const path = try scratch.join(alloc, "neko.epub");
+    defer alloc.free(path);
+
+    const book = try ebook.Ebook.open(alloc, io, path);
+    defer book.close();
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try book.writeInfo(7, &out.writer);
+
+    const Info = struct {
+        book: i32,
+        title: []const u8,
+        direction: []const u8,
+        spine: []const struct { path: []const u8, linear: bool },
+        toc: []const struct { title: []const u8, spine: i64 },
+    };
+    const info = try std.json.parseFromSlice(Info, alloc, out.written(), .{ .ignore_unknown_fields = true });
+    defer info.deinit();
+    try std.testing.expectEqual(7, info.value.book);
+    try std.testing.expectEqualStrings("吾輩は猫である（抄）", info.value.title);
+    try std.testing.expectEqualStrings("rtl", info.value.direction);
+    try std.testing.expectEqual(2, info.value.spine.len);
+    try std.testing.expectEqualStrings("OEBPS/Text/ch01.xhtml", info.value.spine[0].path);
+    try std.testing.expectEqual(2, info.value.toc.len);
+    try std.testing.expectEqual(1, info.value.toc[1].spine);
+
+    const css = try book.read(alloc, "OEBPS/Styles/style.css");
+    defer alloc.free(css);
+    try std.testing.expect(std.mem.indexOf(u8, css, "vertical-rl") != null);
+    try std.testing.expectEqualStrings("text/css", book.mediaType("OEBPS/Styles/style.css"));
+    try std.testing.expectError(error.FileNotFound, book.read(alloc, "OEBPS/none.css"));
+}
+
+test "the library lists epubs as their own kind" {
+    try std.testing.expect(library.isEpubName("Neko.EPUB"));
+    try std.testing.expect(!library.isEpubName("Neko.epub.zip"));
+}
+
+test "paragraphs from the page come back as sentence spans" {
+    const alloc = std.testing.allocator;
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try ebook.writeSentences(alloc, .{ .blocks = &.{ "　吾輩は猫である。名前はまだ無い。", "「さあ」" } }, &out.writer);
+    try std.testing.expectEqualStrings(
+        \\{"sentences":[{"block":0,"start":1,"end":9},{"block":0,"start":9,"end":17},{"block":1,"start":0,"end":4}]}
+    , out.written());
 }

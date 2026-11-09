@@ -93,6 +93,10 @@ private sealed interface QuizState {
  * view asks a multiple-choice question about the bubble before it
  * translates. With the learner log on ([learning]), every lookup, mark,
  * quiz answer and follow-up is recorded whether study mode is on or not.
+ *
+ * The ebook screen uses the same panel for a sentence: [unit] names what
+ * the text is, and [lookupAt] (a codepoint of it) is the word the reader
+ * tapped on the page, looked up as the panel opens.
  */
 @Composable
 fun BubblePanel(
@@ -118,6 +122,8 @@ fun BubblePanel(
     onNext: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    unit: String = "Bubble",
+    lookupAt: Int? = null,
 ) {
     val scope = rememberCoroutineScope()
     var lookup by remember(text) { mutableStateOf<LookupResult?>(null) }
@@ -145,6 +151,11 @@ fun BubblePanel(
                 logged++
             }
         }
+    }
+
+    // Opened by a tap on a word (the ebook page): look that word up.
+    LaunchedEffect(text, lookupAt) {
+        if (lookupAt != null && lookupAt >= 0) lookUp(lookupAt)
     }
 
     // Opened from a bookmark: look its word up again and focus it.
@@ -243,7 +254,7 @@ fun BubblePanel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (position >= 0) "Bubble ${position + 1} of $count" else "Bubble",
+                if (position >= 0) "$unit ${position + 1} of $count" else unit,
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = 8.dp),

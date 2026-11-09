@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,6 +63,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -152,7 +154,7 @@ fun ReaderScreen(path: String, prefs: Prefs, onBack: () -> Unit) {
  * swipe from the edge brings them back for a moment.
  */
 @Composable
-private fun FullScreen() {
+internal fun FullScreen() {
     val activity = LocalActivity.current ?: return
     DisposableEffect(activity) {
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -395,29 +397,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
                     modifier = modifier,
                 )
             }
-            // Solid, and it takes every touch that lands on it: none reach
-            // the page underneath.
-            val overlay = Modifier
-                .background(Color.White)
-                .pointerInput(Unit) { awaitEachGesture { do { val event = awaitPointerEvent() } while (event.changes.any { it.pressed }) } }
-            when (panelSide) {
-                PanelSide.LEFT -> Row(modifier = overlay.width(panelWidth).fillMaxHeight().align(Alignment.CenterStart)) {
-                    panel(Modifier.weight(1f).fillMaxHeight())
-                    VerticalDivider(color = Color.Black)
-                }
-                PanelSide.RIGHT -> Row(modifier = overlay.width(panelWidth).fillMaxHeight().align(Alignment.CenterEnd)) {
-                    VerticalDivider(color = Color.Black)
-                    panel(Modifier.weight(1f).fillMaxHeight())
-                }
-                PanelSide.TOP -> Column(modifier = overlay.height(panelHeight).fillMaxWidth().align(Alignment.TopCenter)) {
-                    panel(Modifier.weight(1f).fillMaxWidth())
-                    HorizontalDivider(color = Color.Black)
-                }
-                PanelSide.BOTTOM -> Column(modifier = overlay.height(panelHeight).fillMaxWidth().align(Alignment.BottomCenter)) {
-                    HorizontalDivider(color = Color.Black)
-                    panel(Modifier.weight(1f).fillMaxWidth())
-                }
-            }
+            SidePanel(panelSide, panelWidth, panelHeight, panel)
         }
 
         if (chrome) {
@@ -484,14 +464,43 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
 }
 
 /**
+ * The bubble panel over the page, pinned to [side]: solid, and it takes
+ * every touch that lands on it, so none reach the page underneath.
+ */
+@Composable
+internal fun BoxScope.SidePanel(side: PanelSide, width: Dp, height: Dp, panel: @Composable (Modifier) -> Unit) {
+    val overlay = Modifier
+        .background(Color.White)
+        .pointerInput(Unit) { awaitEachGesture { do { val event = awaitPointerEvent() } while (event.changes.any { it.pressed }) } }
+    when (side) {
+        PanelSide.LEFT -> Row(modifier = overlay.width(width).fillMaxHeight().align(Alignment.CenterStart)) {
+            panel(Modifier.weight(1f).fillMaxHeight())
+            VerticalDivider(color = Color.Black)
+        }
+        PanelSide.RIGHT -> Row(modifier = overlay.width(width).fillMaxHeight().align(Alignment.CenterEnd)) {
+            VerticalDivider(color = Color.Black)
+            panel(Modifier.weight(1f).fillMaxHeight())
+        }
+        PanelSide.TOP -> Column(modifier = overlay.height(height).fillMaxWidth().align(Alignment.TopCenter)) {
+            panel(Modifier.weight(1f).fillMaxWidth())
+            HorizontalDivider(color = Color.Black)
+        }
+        PanelSide.BOTTOM -> Column(modifier = overlay.height(height).fillMaxWidth().align(Alignment.BottomCenter)) {
+            HorizontalDivider(color = Color.Black)
+            panel(Modifier.weight(1f).fillMaxWidth())
+        }
+    }
+}
+
+/**
  * How much of the screen the bubble panel takes, beside or above/below
  * the page: [PANEL_SHARE] of it, at least the minimum size, at most
  * [PANEL_MAX_SHARE].
  */
-private const val PANEL_SHARE = 0.42f
-private const val PANEL_MAX_SHARE = 0.85f
-private val PANEL_MIN_WIDTH = 360.dp
-private val PANEL_MIN_HEIGHT = 320.dp
+internal const val PANEL_SHARE = 0.42f
+internal const val PANEL_MAX_SHARE = 0.85f
+internal val PANEL_MIN_WIDTH = 360.dp
+internal val PANEL_MIN_HEIGHT = 320.dp
 
 /**
  * One page, fitted to the view, with pinch zoom and pan. Gestures are
@@ -719,7 +728,14 @@ private fun ReaderChrome(
  * text. A tap jumps there and opens the bubble's panel.
  */
 @Composable
-private fun BookmarkList(marks: List<Bookmark>, onJump: (Bookmark) -> Unit, onDelete: (Bookmark) -> Unit, onClose: () -> Unit) {
+internal fun BookmarkList(
+    marks: List<Bookmark>,
+    onJump: (Bookmark) -> Unit,
+    onDelete: (Bookmark) -> Unit,
+    onClose: () -> Unit,
+    place: (Bookmark) -> String = { "p. ${it.page + 1}" },
+    emptyHint: String = "No bookmarks yet. Open a bubble and tap ☆ Mark in its panel.",
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -729,7 +745,7 @@ private fun BookmarkList(marks: List<Bookmark>, onJump: (Bookmark) -> Unit, onDe
         ScreenHeader("Bookmarks", onBack = onClose)
         if (marks.isEmpty()) {
             Text(
-                "No bookmarks yet. Open a bubble and tap ☆ Mark in its panel.",
+                emptyHint,
                 modifier = Modifier.padding(24.dp),
                 fontSize = 18.sp,
                 color = Color.DarkGray,
@@ -745,7 +761,7 @@ private fun BookmarkList(marks: List<Bookmark>, onJump: (Bookmark) -> Unit, onDe
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("p. ${mark.page + 1}", modifier = Modifier.width(80.dp), fontSize = 18.sp)
+                    Text(place(mark), modifier = Modifier.width(80.dp), fontSize = 18.sp)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (mark.word.isNotEmpty()) Text(mark.word, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                         Text(mark.text, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

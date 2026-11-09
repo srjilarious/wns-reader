@@ -8,7 +8,7 @@ AnkiDroid.
 The UI is Kotlin + Jetpack Compose. Everything else is Zig, built into
 `libwnscore.so` and called over JNI.
 
-**Status: reading, lookup, AI, study mode and Anki cards.** Browse /sdcard/Manga,
+**Status: manga and EPUBs, lookup, AI, study mode and Anki cards.** Browse /sdcard/Manga,
 read a book (folder of images or `.cbz`) right to left with tap zones,
 swipes and pinch zoom, tap an OCR bubble to open its panel, then:
 
@@ -41,6 +41,19 @@ reply lists the words and grammar it explained, categorized by the AI
 the log as well and count like a lookup. Settings › Study lists what is
 giving the most trouble.
 
+**EPUBs**: a `.epub` in the books folder opens in the ebook reader,
+which shows the book's own pages (vertical text and furigana included)
+in a WebView, a page per screen. Tap near the left or right edge or
+swipe to turn the page, in the book's direction; tap the top strip for
+the bar (contents, bookmarks, text size, and a vertical/horizontal
+override for books whose styling Chrome doesn't follow). Tapping text
+selects the sentence it's in and opens the same panel as a bubble, with
+the tapped word looked up: the sentence stands in for a bubble in the
+AI translation, the quiz, follow-up questions, bookmarks and the
+learner log, and study mode underlines new words across the page. The
+AI is told it's reading a novel, not OCR. Cards from an ebook have no
+picture.
+
 The reading core is [gw-yomi](../gw-yomi), extracted from glyphwire's
 gw-read; this repo is the Android UI and the JNI layer over it.
 
@@ -48,7 +61,7 @@ gw-read; this repo is the Android UI and the JNI layer over it.
 
 | What | Where |
 |---|---|
-| Books | `/sdcard/Manga/`, nested however you like. A folder of page images is a book; put its `.mokuro` beside it (`Vol1/` and `Vol1.mokuro`, mokuro's own layout). A `.cbz` can carry its `.mokuro` inside or beside it. |
+| Books | `/sdcard/Manga/`, nested however you like. A folder of page images is a book; put its `.mokuro` beside it (`Vol1/` and `Vol1.mokuro`, mokuro's own layout). A `.cbz` can carry its `.mokuro` inside or beside it. EPUBs go in the same tree. |
 | Dictionary zips | `/sdcard/wns-reader/dictionaries/`. Yomitan format, as downloaded: a term dictionary such as [Jitendex](https://jitendex.org) and optionally a frequency list such as JPDB's. Install each from Library › Dictionaries. |
 | Installed dictionaries | App storage. Installing unpacks the zip, indexes it into SQLite and keeps only the index; the zip can be deleted afterwards. |
 | Bookmarks | App storage, `wns-reader.sqlite3`. |
@@ -87,8 +100,9 @@ Daylight's Android 13 doesn't have that rule.
 | Path | What |
 |---|---|
 | `app/` | The Android app (Kotlin, Compose). `app/build.gradle.kts` runs `zig build` per variant and packages the result as a jniLibs directory. HTTP is OkHttp (`Network.kt`); cards go through AnkiDroid's `AddContentApi` (`Anki.kt`, from JitPack). |
-| `native/` | The Zig side: `jni.zig` (the JNI surface and logcat glue), `library.zig` (listing the books folder), `book.zig` (an open book and its OCR), `dictionaries.zig` (installing and looking up), `assistant.zig` (AI requests, the quiz, follow-up chat and the answer cache), `study.zig` (the learner log and bubble scan), `cards.zig` (Anki fields and the picture crop), `bookmarks.zig` (bookmarks in the app database), `diag.zig` (the diagnostics screen). |
-| `native/testdata/` | Fixtures: `probe.cbz` with a mokuro sidecar, a tiny Yomitan term dictionary and frequency list, and the script that makes them. |
+| `native/` | The Zig side: `jni.zig` (the JNI surface and logcat glue), `library.zig` (listing the books folder), `book.zig` (an open book and its OCR), `ebook.zig` (an open EPUB and sentence splitting), `dictionaries.zig` (installing and looking up), `assistant.zig` (AI requests, the quiz, follow-up chat and the answer cache), `study.zig` (the learner log and bubble scan), `cards.zig` (Anki fields and the picture crop), `bookmarks.zig` (bookmarks in the app database), `diag.zig` (the diagnostics screen). |
+| `native/testdata/` | Fixtures: `probe.cbz` with a mokuro sidecar, a tiny Yomitan term dictionary and frequency list, and the script that makes them; `mini.epub`, a two-chapter vertical EPUB, and `make_epub.py`, which writes it. |
+| `app/src/main/assets/ebook/` | `reader.js` and `reader.css`, added to every EPUB chapter: pagination, tap mapping and highlights. |
 
 ## Requirements
 

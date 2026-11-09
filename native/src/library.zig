@@ -14,7 +14,7 @@
 //!
 //! Archives (`.cbz`/`.zip`, plus `.cbr`/`.cb7`, which need an external
 //! extractor gw-yomi's `archive.zig` can't run on Android) are always
-//! books. `.mokuro` sidecars and hidden files aren't listed: a sidecar is
+//! books, and `.epub` files are ebooks, opened by the ebook screen. `.mokuro` sidecars and hidden files aren't listed: a sidecar is
 //! found from its book, never opened on its own.
 //!
 //! Entries come back in gw-yomi's natural page order (`Vol2` before
@@ -23,7 +23,7 @@
 const std = @import("std");
 const yomi = @import("gw_yomi");
 
-pub const Kind = enum { folder, book, archive };
+pub const Kind = enum { folder, book, archive, epub };
 
 pub const Entry = struct {
     name: []const u8,
@@ -56,7 +56,7 @@ pub fn list(arena: std.mem.Allocator, io: std.Io, path: []const u8) ![]Entry {
         const full = try std.fs.path.join(arena, &.{ path, name });
         const entry_kind: Kind = switch (kind) {
             .directory => if (holdsPages(io, dir, name)) .book else .folder,
-            else => if (isArchiveName(name)) .archive else continue,
+            else => if (isArchiveName(name)) .archive else if (isEpubName(name)) .epub else continue,
         };
         // mokuro names the sidecar after the volume: `Vol1/` gets
         // `Vol1.mokuro` (a directory's name is used whole, so `Vol 1.5/`
@@ -67,7 +67,7 @@ pub fn list(arena: std.mem.Allocator, io: std.Io, path: []const u8) ![]Entry {
             .name = name,
             .path = full,
             .kind = entry_kind,
-            .ocr = entry_kind != .folder and contains(names.items, sidecar),
+            .ocr = (entry_kind == .book or entry_kind == .archive) and contains(names.items, sidecar),
         });
     }
 
@@ -115,6 +115,10 @@ pub fn isArchiveName(name: []const u8) bool {
         if (std.ascii.eqlIgnoreCase(ext, a)) return true;
     }
     return false;
+}
+
+pub fn isEpubName(name: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(std.fs.path.extension(name), ".epub");
 }
 
 fn stem(name: []const u8) []const u8 {
