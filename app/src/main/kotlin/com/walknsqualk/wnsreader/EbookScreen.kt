@@ -580,8 +580,12 @@ private class EbookBridge {
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun createWebView(context: Context, bookId: Int, bridge: EbookBridge, textZoom: Int): WebView =
-    WebView(context).apply {
+private fun createWebView(context: Context, bookId: Int, bridge: EbookBridge, textZoom: Int): WebView {
+    // Debug builds: the page can be inspected from a desktop Chrome
+    // (chrome://inspect), and its console goes to `adb logcat -s wns-ebook`.
+    val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    if (debuggable) WebView.setWebContentsDebuggingEnabled(true)
+    return WebView(context).apply {
         settings.javaScriptEnabled = true
         settings.allowFileAccess = false
         settings.allowContentAccess = false
@@ -597,7 +601,14 @@ private fun createWebView(context: Context, bookId: Int, bridge: EbookBridge, te
         setBackgroundColor(android.graphics.Color.WHITE)
         addJavascriptInterface(bridge, "WnsBridge")
         webViewClient = BookClient(context, bookId)
+        webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                android.util.Log.i("wns-ebook", "${message.messageLevel()} ${message.sourceId()}:${message.lineNumber()} ${message.message()}")
+                return true
+            }
+        }
     }
+}
 
 /**
  * Answers the WebView's requests from the book. Anything not on

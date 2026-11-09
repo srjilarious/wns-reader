@@ -19,12 +19,16 @@
   "use strict";
   const bridge = window.WnsBridge;
   if (!bridge) return;
+  window.addEventListener("error", (e) => console.error("reader.js: " + e.message + " at " + e.lineno));
 
   const BLOCKS = "p,div,h1,h2,h3,h4,h5,h6,li,blockquote,dt,dd,td,th,pre,figcaption,section,article,header,footer,aside,nav,tr,body";
   const SKIP = "rt,rp,script,style,head";
 
   let config = { mode: "auto", rtl: false, margin: 24, target: { kind: "start" } };
-  let vertical = false;
+  // Decided once, on the book's own styles: after the first layout the
+  // computed writing mode is the one set here, so asking again on a
+  // resize would only read back our own choice.
+  let vertical = null;
   let page = 0;
   let pages = 1;
   // blocks[i] = { nodes: [{ node, cp0, cps }], text }
@@ -77,7 +81,7 @@
   function layout() {
     const de = document.documentElement;
     de.classList.add("wns");
-    vertical = decideVertical();
+    if (vertical === null) vertical = decideVertical();
     de.classList.toggle("wns-v", vertical);
     de.classList.toggle("wns-h", !vertical);
     // Both the root and the body, so the columns are in the same mode
@@ -330,11 +334,13 @@
 
   function start() {
     try { config = Object.assign(config, JSON.parse(bridge.config())); } catch (e) {}
+    console.info("reader.js start " + location.pathname + " " + viewW() + "x" + viewH() + " rtl=" + config.rtl + " mode=" + config.mode);
     collectBlocks();
     layout();
     show(target(config.target), false);
     bridge.onChapter(JSON.stringify({ path: decodeURIComponent(location.pathname), blocks: blocks.map((b) => b.text), page, pages, vertical }));
     bridge.onPage(page, pages, firstBlockOn(page));
+    console.info("reader.js laid out vertical=" + vertical + " pages=" + pages + " blocks=" + blocks.length);
 
     let resizeTimer = null;
     window.addEventListener("resize", () => {
