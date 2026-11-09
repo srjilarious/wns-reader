@@ -418,7 +418,7 @@
     const y = e.clientY;
     const fx = x / viewW();
     const fy = y / viewH();
-    if (link && fx > 0.2 && fx < 0.8 && onPage(x)) {
+    if (link && onPage(x)) {
       bridge.onLink(link.href);
       return;
     }

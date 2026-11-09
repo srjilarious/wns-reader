@@ -19,7 +19,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,10 +86,12 @@ import kotlin.math.roundToInt
  * log the same way, with the chapter as the page and the sentence's index
  * in it as the block.
  *
- * **Turning pages.** Taps near the left and right edges and horizontal
- * swipes turn the page, in the book's direction (a right-to-left book's
- * next page is on the left, as in manga); past the last page the next
- * chapter opens. A tap in the top strip, or on blank space, shows the bar.
+ * **Turning pages.** The page sits between two full-height buttons that
+ * turn it, in the book's direction (a right-to-left book's next page is
+ * on the left, as in manga); horizontal swipes turn it too, and past the
+ * last page the next chapter opens. "☰ Menu" above the page shows the
+ * bar; the chapter and page are below it. A tap inside the page is always
+ * about text, however near the edge.
  */
 @Composable
 fun EbookScreen(path: String, prefs: Prefs, onBack: () -> Unit) {
@@ -237,30 +243,15 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
         topBlock = block
         prefs.setEbookPosition(path, EbookPosition(chapterIndex, block))
     }
-    val onTap by rememberUpdatedState { block: Int, cp: Int, fx: Double, fy: Double ->
-        val forward = if (book.rtl) fx < EDGE else fx > 1 - EDGE
-        val back = if (book.rtl) fx > 1 - EDGE else fx < EDGE
+    // Taps in the page only ever mean text: page turns and the bar have
+    // buttons of their own around it, so a word by the edge is a word.
+    val onTap by rememberUpdatedState { block: Int, cp: Int, _: Double, _: Double ->
         val loaded = chapter
+        val sentence = if (block >= 0 && loaded != null) loaded.sentenceAt(block, cp) else null
         when {
-            fy < TOP_STRIP -> chrome = !chrome
-            forward -> {
-                select(null)
-                js("wns.turn(1)")
-            }
-            back -> {
-                select(null)
-                js("wns.turn(-1)")
-            }
-            block >= 0 && loaded != null -> {
-                val sentence = loaded.sentenceAt(block, cp)
-                if (sentence != null) {
-                    select(sentence, (cp - loaded.sentences[sentence].start).coerceAtLeast(0))
-                } else if (selected != null) {
-                    select(null)
-                }
-            }
+            sentence != null && loaded != null -> select(sentence, (cp - loaded.sentences[sentence].start).coerceAtLeast(0))
             selected != null -> select(null)
-            else -> chrome = !chrome
+            chrome -> chrome = false
         }
     }
     val onEdge by rememberUpdatedState { direction: Int ->
@@ -361,7 +352,41 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
         val panelWidth = (maxWidth * PANEL_SHARE).coerceAtLeast(minOf(PANEL_MIN_WIDTH, maxWidth * PANEL_MAX_SHARE))
         val panelHeight = (maxHeight * PANEL_SHARE).coerceAtLeast(minOf(PANEL_MIN_HEIGHT, maxHeight * PANEL_MAX_SHARE))
 
-        AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
+        fun turn(direction: Int) {
+            select(null)
+            js("wns.turn($direction)")
+        }
+        // The page between its controls: a page-turn strip down each side
+        // (the next page is on the left in a right-to-left book, as in
+        // manga), the menu button above and the page count below.
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(CONTROL_BAR),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    book.title,
+                    modifier = Modifier.weight(1f).padding(start = 16.dp),
+                    fontSize = 14.sp,
+                    color = Color.DarkGray,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = { chrome = !chrome }) { Text("☰ Menu", fontSize = 16.sp) }
+            }
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                PageTurnStrip(if (book.rtl) "›" else "‹") { turn(if (book.rtl) 1 else -1) }
+                AndroidView(factory = { webView }, modifier = Modifier.weight(1f).fillMaxHeight())
+                PageTurnStrip(if (book.rtl) "‹" else "›") { turn(if (book.rtl) -1 else 1) }
+            }
+            Text(
+                "Ch. ${chapterIndex + 1}/${book.spine.size}  ·  ${page + 1}/$pages",
+                modifier = Modifier.fillMaxWidth().height(CONTROL_BAR).padding(top = 6.dp),
+                fontSize = 15.sp,
+                color = Color.DarkGray,
+                textAlign = TextAlign.Center,
+            )
+        }
 
         val sentenceIndex = selected
         val sentence = sentenceIndex?.let { loaded?.text(it) }
@@ -542,10 +567,26 @@ private fun Bookmark.sentenceIn(chapter: Chapter): Int? {
     return block.takeIf { it in chapter.sentences.indices }
 }
 
-/** Share of the width at each side whose taps turn the page. */
-private const val EDGE = 0.18
-/** Share of the height at the top whose taps show the bar. */
-private const val TOP_STRIP = 0.08
+/** Height of the bars above and below the page. */
+private val CONTROL_BAR = 36.dp
+
+/**
+ * A full-height button beside the page that turns it. The arrow points
+ * the way the reader's eye moves: "›" on the left of a right-to-left
+ * book is still the next page.
+ */
+@Composable
+private fun PageTurnStrip(arrow: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .width(44.dp)
+            .fillMaxHeight()
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(arrow, fontSize = 30.sp, color = Color.Gray)
+    }
+}
 
 private const val BOOK_HOST = "book.wns"
 
