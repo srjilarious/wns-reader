@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,7 +97,9 @@ private sealed interface QuizState {
  *
  * The ebook screen uses the same panel for a sentence: [unit] names what
  * the text is, and [lookupAt] (a codepoint of it) is the word the reader
- * tapped on the page, looked up as the panel opens.
+ * tapped on the page, looked up as the panel opens. [onWordChange] hears
+ * which span of the text (codepoints) the panel is showing a word for, so
+ * the page can mark just that word; null when it shows none.
  */
 @Composable
 fun BubblePanel(
@@ -124,6 +127,7 @@ fun BubblePanel(
     modifier: Modifier = Modifier,
     unit: String = "Bubble",
     lookupAt: Int? = null,
+    onWordChange: (IntRange?) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var lookup by remember(text) { mutableStateOf<LookupResult?>(null) }
@@ -172,6 +176,8 @@ fun BubblePanel(
     val highlight = word?.let { current.start until current.start + it.length }
     // The looked-up span as written in the bubble: the AI's "highlighted" word.
     val highlightText = highlight?.let { text.codepointSlice(it) }
+    val reportWord by rememberUpdatedState(onWordChange)
+    LaunchedEffect(highlight) { reportWord(highlight) }
     val answer = (ai as? AiState.Done)?.outcome as? AiOutcome.Answer
     val aiAnswer = answer?.text
 

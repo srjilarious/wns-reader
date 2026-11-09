@@ -164,6 +164,9 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
     var topBlock by remember { mutableIntStateOf(saved?.block ?: 0) }
     var selected by remember { mutableStateOf<Int?>(null) }
     var lookupAt by remember { mutableStateOf<Int?>(null) }
+    // The word the panel shows, as (sentence, codepoints in it): the page
+    // marks only that word, since the panel already shows the sentence.
+    var word by remember { mutableStateOf<Pair<Int, IntRange>?>(null) }
     var chrome by remember { mutableStateOf(false) }
     var showToc by remember { mutableStateOf(false) }
     var showMarks by remember { mutableStateOf(false) }
@@ -289,11 +292,22 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
         }
     }
 
-    // The selected sentence, highlighted on the page (which turns to it).
+    // The selection, highlighted on the page (which turns to it): the
+    // looked-up word when there is one, else the tapped character while its
+    // lookup runs (or finds nothing), else the whole sentence (one reached
+    // by Previous/Next or a bookmark without a word).
     val loaded = chapter
-    LaunchedEffect(selected, loaded) {
-        val s = selected?.let { loaded?.sentences?.getOrNull(it) }
-        if (s != null) js("wns.select(${s.block},${s.start},${s.end})") else js("wns.clearSelection()")
+    LaunchedEffect(selected, loaded, word, lookupAt) {
+        val index = selected
+        val s = index?.let { loaded?.sentences?.getOrNull(it) }
+        val span = word?.takeIf { it.first == index }?.second
+        val at = lookupAt
+        when {
+            s == null -> js("wns.clearSelection()")
+            span != null -> js("wns.select(${s.block},${s.start + span.first},${s.start + span.last + 1})")
+            at != null -> js("wns.select(${s.block},${s.start + at},${s.start + at + 1})")
+            else -> js("wns.select(${s.block},${s.start},${s.end})")
+        }
     }
 
     // Study mode's marks over the whole chapter: new words underlined,
@@ -469,6 +483,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
                     modifier = modifier,
                     unit = "Sentence",
                     lookupAt = lookupAt,
+                    onWordChange = { range -> word = range?.let { sentenceIndex to it } },
                 )
             }
         }
