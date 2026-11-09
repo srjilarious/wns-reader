@@ -595,6 +595,9 @@ private fun createWebView(context: Context, bookId: Int, bridge: EbookBridge, te
         settings.builtInZoomControls = false
         settings.displayZoomControls = false
         settings.textZoom = textZoom
+        // Never zoom out to show a whole wide page (see BookClient's viewport tag).
+        settings.loadWithOverviewMode = false
+        settings.useWideViewPort = false
         isVerticalScrollBarEnabled = false
         isHorizontalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
@@ -642,7 +645,11 @@ private class BookClient(private val context: Context, private val bookId: Int) 
     /** A chapter with reader.css and reader.js added at the end of its head. */
     private fun withReader(bytes: ByteArray): ByteArray {
         val page = bytes.toString(Charsets.UTF_8)
-        val tags = "<link rel=\"stylesheet\" type=\"text/css\" href=\"/${ASSET_PREFIX}reader.css\"/>" +
+        // The viewport pinned to the screen at scale 1: without it the
+        // WebView zooms out to fit a chapter whose vertical text overflows
+        // sideways, and reports a viewport several screens wide.
+        val tags = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no\"/>" +
+            "<link rel=\"stylesheet\" type=\"text/css\" href=\"/${ASSET_PREFIX}reader.css\"/>" +
             "<script type=\"text/javascript\" src=\"/${ASSET_PREFIX}reader.js\"></script>"
         val head = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(page)
         val body = Regex("</body\\s*>", RegexOption.IGNORE_CASE).find(page)
