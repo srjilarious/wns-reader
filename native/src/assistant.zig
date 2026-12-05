@@ -55,8 +55,11 @@ pub const Question = struct {
     /// Empty means the provider's default.
     endpoint: []const u8 = "",
     api_key: ?[]const u8 = null,
-    /// Empty means `ai.default_style`.
+    /// Empty means the language's `ai.defaultStyle`.
     style: []const u8 = "",
+    /// The book's language code ("ja", "de", "fr", "es"): which language
+    /// the prompts name.
+    language: []const u8 = "ja",
     dialog: []const u8,
     /// "manga" (an OCR'd bubble, the default) or "novel" (a sentence of an
     /// EPUB, with `page` its chapter): see gw-yomi's `ai.Medium`.
@@ -69,7 +72,8 @@ pub const Question = struct {
     /// False to ask again even when the cache has an answer.
     use_cache: bool = true,
 
-    /// `quiz`, `chat`: the reader's JLPT level, "none", "n5" .. "n1".
+    /// `quiz`, `chat`, `define`: the reader's level, "none", "n5" .. "n1"
+    /// (JLPT) or "a1" .. "c2" (CEFR).
     level: []const u8 = "none",
     /// `quiz`: the words in the bubble the learner model calls new or
     /// shaky, as written in the bubble.
@@ -143,11 +147,13 @@ pub const Assistant = struct {
         const endpoint = if (q.endpoint.len > 0) q.endpoint else provider.defaultEndpoint();
         if (provider.needsKey() and (q.api_key == null or q.api_key.?.len == 0)) return error.MissingApiKey;
         const level = learn.Level.parse(q.level) orelse .none;
+        const language = yomi.lang.Language.parse(q.language) orelse .ja;
 
         const prompt = switch (q.mode) {
-            .translate => try ai.buildPrompt(alloc, if (q.style.len > 0) q.style else ai.default_style, .{
+            .translate => try ai.buildPrompt(alloc, if (q.style.len > 0) q.style else ai.defaultStyle(language), .{
                 .dialog = q.dialog,
                 .medium = ai.Medium.parse(q.medium),
+                .language = language,
                 .highlight = q.highlight,
                 .previous = q.previous,
                 .next = q.next,
@@ -157,6 +163,7 @@ pub const Assistant = struct {
             .quiz => try quiz.buildPrompt(alloc, .{
                 .dialog = q.dialog,
                 .medium = ai.Medium.parse(q.medium),
+                .language = language,
                 .previous = q.previous,
                 .next = q.next,
                 .level = level,
@@ -166,11 +173,13 @@ pub const Assistant = struct {
                 .text = q.question,
                 .sentence = q.dialog,
                 .medium = ai.Medium.parse(q.medium),
+                .language = language,
                 .level = level,
             }),
             .chat => try chat.buildPrompt(alloc, .{
                 .dialog = q.dialog,
                 .medium = ai.Medium.parse(q.medium),
+                .language = language,
                 .previous = q.previous,
                 .next = q.next,
                 .translation = q.translation,
@@ -223,7 +232,7 @@ pub const Assistant = struct {
                     try s.objectField("cached");
                     try s.write(true);
                     try s.objectField("definition");
-                    try s.write(.{ .reading = d.reading, .meaning = d.meaning, .form = d.form });
+                    try s.write(.{ .reading = d.reading, .meaning = d.meaning, .form = d.form, .grammar = d.grammar });
                     try s.endObject();
                     return;
                 } else |_| {},
@@ -253,7 +262,8 @@ pub const Assistant = struct {
     /// by mode: `{answer}` (`translate`, also cached), `{quiz: {choices,
     /// points}}` (`quiz`), `{answer, points: [{item, category, note}]}`
     /// (`chat`, the turn appended to the cached conversation and its
-    /// points logged), `{definition: {reading, meaning, form}}` (`define`).
+    /// points logged), `{definition: {reading, meaning, form, grammar}}`
+    /// (`define`).
     pub fn writeFinish(self: *Assistant, alloc: std.mem.Allocator, r: Reply, w: *std.Io.Writer) !void {
         const provider = ai.Provider.parse(r.provider) orelse return error.UnknownProvider;
         const answer = try ai.parseAnswer(alloc, provider, r.status, r.body);
@@ -299,7 +309,7 @@ pub const Assistant = struct {
                 };
                 defer d.deinit();
                 if (parseKey(r.key)) |k| self.store(k, text, meta);
-                try s.write(.{ .definition = .{ .reading = d.reading, .meaning = d.meaning, .form = d.form } });
+                try s.write(.{ .definition = .{ .reading = d.reading, .meaning = d.meaning, .form = d.form, .grammar = d.grammar } });
             },
             .chat => {
                 var reply = try chat.parse(alloc, text);

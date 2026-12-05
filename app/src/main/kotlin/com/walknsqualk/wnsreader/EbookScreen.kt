@@ -96,12 +96,18 @@ import kotlin.math.roundToInt
 @Composable
 fun EbookScreen(path: String, prefs: Prefs, onBack: () -> Unit) {
     var book by remember(path) { mutableStateOf<EpubInfo?>(null) }
+    var language by remember(path) { mutableStateOf(Language.JA) }
     var openError by remember(path) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(path) {
         withContext(Dispatchers.IO) {
             try {
-                book = NativeCore.openEbook(path)
+                val opened = NativeCore.openEbook(path)
+                // The book's language's settings and learner log, before
+                // anything is looked up.
+                language = BookLanguage.forEbook(prefs, path, opened)
+                Learner.enter(prefs, language)
+                book = opened
             } catch (e: NativeException) {
                 openError = e.message
             }
@@ -119,7 +125,7 @@ fun EbookScreen(path: String, prefs: Prefs, onBack: () -> Unit) {
             Text("Couldn't open this book: $openError", modifier = Modifier.padding(32.dp), fontSize = 18.sp)
         }
         current == null -> Text("Opening…", modifier = Modifier.padding(32.dp), fontSize = 18.sp)
-        else -> Ebook(current, path, prefs, onBack)
+        else -> Ebook(current, path, prefs, language, onBack)
     }
 }
 
@@ -151,7 +157,7 @@ private val LAYOUTS = listOf("auto" to "Layout: book", "vertical" to "Layout: ve
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit) {
+private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val lastChapter = book.spine.size - 1
@@ -180,6 +186,11 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
     // sentence the card came from; null when AI is off.
     var cardDefine by remember { mutableStateOf<(suspend (String) -> DefineOutcome)?>(null) }
     var textZoom by remember { mutableIntStateOf(prefs.ebookTextZoom) }
+    var margin by remember { mutableIntStateOf(prefs.ebookMargin(path)) }
+    var panelScale by remember { mutableIntStateOf(prefs.panelTextScale) }
+    // A span chosen by press-and-hold, as codepoints of the selected
+    // sentence: looked up exactly, instead of from a tapped character.
+    var lookupSpan by remember { mutableStateOf<IntRange?>(null) }
     var layout by remember { mutableStateOf(prefs.ebookLayout(path)) }
     // A bookmark whose chapter is loading: its sentence is selected once
     // the chapter's sentences are known.
@@ -196,9 +207,10 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
     // defined `wns` (the first frame, or a chapter still loading).
     fun js(code: String) = webView.evaluateJavascript("window.wns && $code", null)
 
-    fun select(sentence: Int?, at: Int? = null) {
+    fun select(sentence: Int?, at: Int? = null, span: IntRange? = null) {
         selected = sentence
         lookupAt = at
+        lookupSpan = span
         restore = null
     }
 
@@ -208,7 +220,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
         bridge.config = JSONObject()
             .put("mode", layout)
             .put("rtl", book.rtl)
-            .put("margin", 28)
+            .put("margin", margin)
             .put("target", target)
             .toString()
         chapterIndex = i
@@ -230,7 +242,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
             val blocks = data.getJSONArray("blocks").strings()
             val index = chapterIndex
             scope.launch {
-                val sentences = withContext(Dispatchers.IO) { runCatching { NativeCore.sentences(blocks) }.getOrDefault(emptyList()) }
+                val sentences = withContext(Dispatchers.IO) { runCatching { NativeCore.sentences(blocks, language) }.getOrDefault(emptyList()) }
                 if (index != chapterIndex) return@launch
                 val loaded = Chapter(index, blocks, sentences)
                 chapter = loaded
@@ -260,6 +272,18 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
             chrome -> chrome = false
         }
     }
+    // Press and hold, then drag: exactly that span of the paragraph, cut to
+    // the sentence it starts in.
+    val onSelectSpan by rememberUpdatedState { block: Int, start: Int, end: Int ->
+        val loaded = chapter
+        val sentence = loaded?.sentenceAt(block, start)
+        if (loaded != null && sentence != null) {
+            val s = loaded.sentences[sentence]
+            val from = (start - s.start).coerceAtLeast(0)
+            val to = minOf(end, s.end) - s.start
+            if (to > from) select(sentence, span = from until to)
+        }
+    }
     val onEdge by rememberUpdatedState { direction: Int ->
         when {
             direction > 0 && chapterIndex < lastChapter -> load(chapterIndex + 1, startTarget())
@@ -279,6 +303,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
         bridge.chapterLoaded = { onChapter(it) }
         bridge.pageShown = { p, n, b -> onPage(p, n, b) }
         bridge.tapped = { b, cp, fx, fy -> onTap(b, cp, fx, fy) }
+        bridge.selectedSpan = { b, start, end -> onSelectSpan(b, start, end) }
         bridge.edge = { onEdge(it) }
         bridge.link = { onLink(it) }
         load(chapterIndex, if (saved != null) blockTarget(saved.block) else startTarget())
@@ -297,10 +322,10 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
     // lookup runs (or finds nothing), else the whole sentence (one reached
     // by Previous/Next or a bookmark without a word).
     val loaded = chapter
-    LaunchedEffect(selected, loaded, word, lookupAt) {
+    LaunchedEffect(selected, loaded, word, lookupAt, lookupSpan) {
         val index = selected
         val s = index?.let { loaded?.sentences?.getOrNull(it) }
-        val span = word?.takeIf { it.first == index }?.second
+        val span = word?.takeIf { it.first == index }?.second ?: lookupSpan
         val at = lookupAt
         when {
             s == null -> js("wns.clearSelection()")
@@ -373,16 +398,27 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
             select(null)
             js("wns.turn($direction)")
         }
+        // While the panel is up the page moves out from under it, as a
+        // manga page does: it shrinks to the rest of the screen, and
+        // reader.js lays it out again there with the selection in view.
+        val panelOpen = selected != null && loaded != null
+        val room = when {
+            !panelOpen -> Modifier
+            panelSide == PanelSide.LEFT -> Modifier.padding(start = panelWidth)
+            panelSide == PanelSide.RIGHT -> Modifier.padding(end = panelWidth)
+            panelSide == PanelSide.TOP -> Modifier.padding(top = panelHeight)
+            else -> Modifier.padding(bottom = panelHeight)
+        }
         // The page between its controls: a page-turn strip down each side
         // (the next page is on the left in a right-to-left book, as in
         // manga), the menu button above and the page count below.
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().then(room)) {
             Row(
                 modifier = Modifier.fillMaxWidth().height(CONTROL_BAR),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    book.title,
+                    "${book.title}  ·  ${language.label}",
                     modifier = Modifier.weight(1f).padding(start = 16.dp),
                     fontSize = 14.sp,
                     color = Color.DarkGray,
@@ -420,6 +456,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
                     page = chapterIndex + 1,
                     block = sentenceIndex,
                     medium = "novel",
+                    language = language,
                 )
             }
             SidePanel(panelSide, panelWidth, panelHeight) { modifier ->
@@ -435,6 +472,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
                     learning = prefs.learnEnabled,
                     studying = studying,
                     where = where,
+                    language = language,
                     askAi = { highlight, fresh -> AiClient.ask(context, prefs, aiQuestion(highlight), fresh) },
                     askQuiz = { unfamiliar, fresh -> AiClient.quiz(context, prefs, aiQuestion(null), unfamiliar, fresh) },
                     askFollowUp = { translation, chatKey, history, question ->
@@ -483,6 +521,13 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
                     modifier = modifier,
                     unit = "Sentence",
                     lookupAt = lookupAt,
+                    lookupSpan = lookupSpan,
+                    // In proportion to the book's text.
+                    textScale = panelScale / 100f * textZoom / 100f,
+                    onTextScale = { delta ->
+                        panelScale = (panelScale + delta).coerceIn(40, 200)
+                        prefs.panelTextScale = panelScale
+                    },
                     onWordChange = { range -> word = range?.let { sentenceIndex to it } },
                 )
             }
@@ -504,6 +549,12 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
                     textZoom = (textZoom + delta).coerceIn(60, 250)
                     prefs.ebookTextZoom = textZoom
                     webView.settings.textZoom = textZoom
+                    reloadHere()
+                },
+                margin = margin,
+                onMargin = { delta ->
+                    margin = (margin + delta).coerceIn(0, 120)
+                    prefs.setEbookMargin(path, margin)
                     reloadHere()
                 },
                 onLayout = {
@@ -556,6 +607,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, onBack: () -> Unit
         card?.let { note ->
             CardFlow(
                 prefs = prefs,
+                language = language,
                 bookId = book.id,
                 page = null,
                 bubble = null,
@@ -627,6 +679,7 @@ private class EbookBridge {
     var chapterLoaded: (String) -> Unit = {}
     var pageShown: (Int, Int, Int) -> Unit = { _, _, _ -> }
     var tapped: (Int, Int, Double, Double) -> Unit = { _, _, _, _ -> }
+    var selectedSpan: (Int, Int, Int) -> Unit = { _, _, _ -> }
     var edge: (Int) -> Unit = {}
     var link: (String) -> Unit = {}
 
@@ -637,6 +690,9 @@ private class EbookBridge {
     @JavascriptInterface fun onPage(page: Int, pages: Int, block: Int) { main.post { pageShown(page, pages, block) } }
 
     @JavascriptInterface fun onTap(block: Int, cp: Int, fx: Double, fy: Double) { main.post { tapped(block, cp, fx, fy) } }
+
+    /** Press and hold, then drag: codepoints [start] until [end] of paragraph [block]. */
+    @JavascriptInterface fun onSelect(block: Int, start: Int, end: Int) { main.post { selectedSpan(block, start, end) } }
 
     @JavascriptInterface fun onEdge(direction: Int) { main.post { edge(direction) } }
 
@@ -742,6 +798,8 @@ private fun EbookChrome(
     onContents: () -> Unit,
     onBookmarks: () -> Unit,
     onTextSize: (Int) -> Unit,
+    margin: Int,
+    onMargin: (Int) -> Unit,
     onLayout: () -> Unit,
     onGoToPage: (Int) -> Unit,
 ) {
@@ -763,6 +821,9 @@ private fun EbookChrome(
             ) {
                 TextButton(onClick = { onTextSize(-10) }) { Text("A−", fontSize = 18.sp) }
                 TextButton(onClick = { onTextSize(10) }) { Text("A+", fontSize = 20.sp) }
+                Text("Margin $margin", fontSize = 18.sp, modifier = Modifier.padding(start = 8.dp))
+                TextButton(onClick = { onMargin(-8) }, enabled = margin > 0) { Text("−", fontSize = 20.sp) }
+                TextButton(onClick = { onMargin(8) }) { Text("+", fontSize = 20.sp) }
                 TextButton(onClick = onLayout) { Text(layoutLabel, fontSize = 18.sp) }
             }
             HorizontalDivider(color = Color.Black)

@@ -21,10 +21,25 @@
 //! **Installing is stepped** so Kotlin can show progress: `Install.step`
 //! does one small unit -- a few zip entries, or one bank file through
 //! `dict.Builder` -- and reports where it is.
+//!
+//! **One pair of slots per language.** Japanese keeps the root
+//! (`<root>/terms`, `<root>/frequency`, where they always were); German,
+//! French and Spanish each get a directory of their own (`<root>/de/terms`
+//! ...). Every lookup and scan names its language, and only that
+//! language's dictionaries are searched, with its own word boundaries
+//! and deinflection (gw-yomi's `dict.lookupIn`).
 
 const std = @import("std");
 const yomi = @import("gw_yomi");
 const dict = yomi.dict;
+const lang = yomi.lang;
+pub const Language = lang.Language;
+
+/// The directory a language's slots live in under `root`. Owned.
+pub fn languageDir(alloc: std.mem.Allocator, root: []const u8, language: Language) ![]u8 {
+    if (language == .ja) return alloc.dupe(u8, root);
+    return std.fs.path.join(alloc, &.{ root, language.code() });
+}
 
 pub const Slot = enum {
     terms,
@@ -51,47 +66,74 @@ pub const Library = struct {
     alloc: std.mem.Allocator,
     io: std.Io,
     mutex: std.Io.Mutex = .init,
-    terms: ?dict.Dict = null,
-    frequency: ?dict.Dict = null,
-    order: dict.FrequencyOrder = .rank,
+    sets: std.EnumArray(Language, Set) = .initFill(.{}),
 
-    /// Closes whatever is open and opens what's installed under `root`.
-    pub fn reopen(self: *Library, root: []const u8, order: dict.FrequencyOrder) void {
+    /// One language's dictionaries.
+    pub const Set = struct {
+        terms: ?dict.Dict = null,
+        frequency: ?dict.Dict = null,
+        order: dict.FrequencyOrder = .rank,
+
+        fn close(self: *Set) void {
+            if (self.terms) |*d| d.deinit();
+            if (self.frequency) |*d| d.deinit();
+            self.terms = null;
+            self.frequency = null;
+        }
+    };
+
+    /// Closes whatever of `language`'s is open and opens what's installed
+    /// for it under `root`.
+    pub fn reopen(self: *Library, root: []const u8, language: Language, order: dict.FrequencyOrder) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        self.closeLocked();
-        self.order = order;
-        self.terms = openSlot(self.alloc, self.io, root, .terms);
-        self.frequency = openSlot(self.alloc, self.io, root, .frequency);
+        const set = self.sets.getPtr(language);
+        set.close();
+        set.order = order;
+        const dir = languageDir(self.alloc, root, language) catch return;
+        defer self.alloc.free(dir);
+        set.terms = openSlot(self.alloc, self.io, dir, .terms);
+        set.frequency = openSlot(self.alloc, self.io, dir, .frequency);
     }
 
     /// Closes one slot, before an install replaces its file.
-    pub fn closeSlot(self: *Library, slot: Slot) void {
+    pub fn closeSlot(self: *Library, language: Language, slot: Slot) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
+        const set = self.sets.getPtr(language);
         const d = switch (slot) {
-            .terms => &self.terms,
-            .frequency => &self.frequency,
+            .terms => &set.terms,
+            .frequency => &set.frequency,
         };
         if (d.*) |*open| open.deinit();
         d.* = null;
     }
 
-    fn closeLocked(self: *Library) void {
-        if (self.terms) |*d| d.deinit();
-        if (self.frequency) |*d| d.deinit();
-        self.terms = null;
-        self.frequency = null;
-    }
-
-    /// `{terms: {installed, title}, frequency: {installed, title}, order}`.
-    pub fn writeStatus(self: *Library, w: *std.Io.Writer) !void {
+    /// Closes everything.
+    pub fn closeAll(self: *Library) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
+        for (&self.sets.values) |*set| set.close();
+    }
+
+    /// The frequency order `language`'s lookups rank with.
+    pub fn frequencyOrder(self: *Library, language: Language) dict.FrequencyOrder {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return self.sets.get(language).order;
+    }
+
+    /// `{language, terms: {installed, title}, frequency: {installed, title}, order}`.
+    pub fn writeStatus(self: *Library, language: Language, w: *std.Io.Writer) !void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const set = self.sets.getPtr(language);
 
         var s: std.json.Stringify = .{ .writer = w };
         try s.beginObject();
-        inline for (.{ .{ "terms", &self.terms }, .{ "frequency", &self.frequency } }) |slot| {
+        try s.objectField("language");
+        try s.write(language.code());
+        inline for (.{ .{ "terms", &set.terms }, .{ "frequency", &set.frequency } }) |slot| {
             try s.objectField(slot[0]);
             try s.beginObject();
             try s.objectField("installed");
@@ -101,21 +143,24 @@ pub const Library = struct {
             try s.endObject();
         }
         try s.objectField("order");
-        try s.write(@tagName(self.order));
+        try s.write(@tagName(set.order));
         try s.endObject();
     }
 
-    /// The words in `text` as gw-yomi's `learn.scan` splits it, for study
-    /// mode. Empty with no term dictionary open. Owned; free with
-    /// `learn.freeTokens`.
-    pub fn scan(self: *Library, alloc: std.mem.Allocator, text: []const u8) ![]yomi.learn.Token {
+    /// The words in `text` as gw-yomi's `learn.scanIn` splits it, for
+    /// study mode. Empty with no term dictionary open for `language`.
+    /// Owned; free with `learn.freeTokens`.
+    pub fn scan(self: *Library, alloc: std.mem.Allocator, language: Language, text: []const u8) ![]yomi.learn.Token {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        const terms = &(self.terms orelse return alloc.alloc(yomi.learn.Token, 0));
-        return yomi.learn.scan(alloc, terms, if (self.frequency) |*f| f else null, self.order, text);
+        const set = self.sets.getPtr(language);
+        const terms = &(set.terms orelse return alloc.alloc(yomi.learn.Token, 0));
+        return yomi.learn.scanIn(alloc, terms, if (set.frequency) |*f| f else null, set.order, language, text);
     }
 
-    /// Looks up what `text` could start with at codepoint `at`.
+    /// Looks up what `text` could start with at codepoint `at`, in
+    /// `language`. For a language with spaces the lookup starts at the
+    /// beginning of the word `at` is in, and `start` says where that was.
     ///
     /// Offsets cross the JNI boundary in codepoints, never bytes or
     /// UTF-16 units: Kotlin counts UTF-16, Zig works in UTF-8 bytes, and
@@ -124,22 +169,25 @@ pub const Library = struct {
     /// Writes `{found: false}`, or `{found: true, start, groups: [...]}`
     /// where each group is one word (gw-yomi's `Match.groups`) with the
     /// fields its best hit supplies -- see `writeHit`.
-    pub fn writeLookup(self: *Library, alloc: std.mem.Allocator, text: []const u8, at: usize, w: *std.Io.Writer) !void {
+    pub fn writeLookup(self: *Library, alloc: std.mem.Allocator, language: Language, text: []const u8, at: usize, w: *std.Io.Writer) !void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
 
         var s: std.json.Stringify = .{ .writer = w };
-        const terms = &(self.terms orelse {
+        const set = self.sets.getPtr(language);
+        const terms = &(set.terms orelse {
             try s.write(.{ .found = false, .no_dictionary = true });
             return;
         });
-        const start = codepointToByte(text, at);
-        const match = (try dict.lookup(
+        const start = lang.wordStart(language, text, codepointToByte(text, at));
+        const match = (try dict.lookupIn(
             alloc,
             terms,
-            if (self.frequency) |*f| f else null,
-            self.order,
+            if (set.frequency) |*f| f else null,
+            set.order,
+            language,
             text[start..],
+            .{},
         )) orelse {
             try s.write(.{ .found = false });
             return;
@@ -150,7 +198,7 @@ pub const Library = struct {
         try s.objectField("found");
         try s.write(true);
         try s.objectField("start");
-        try s.write(at);
+        try s.write(codepointCount(text[0..start]));
         try s.objectField("groups");
         try s.beginArray();
         for (match.groups) |g| {
@@ -174,7 +222,8 @@ pub const Library = struct {
 /// One hit's fields: `term`, `reading`, `length` (codepoints of the text
 /// it covers), `reason` (the deinflection chain, or null), `frequency`
 /// (the list's own display string, else the number, else null), `tags`
-/// on the headword, and `senses`, each `{text, tags}`.
+/// on the headword, `headline` (a Wiktionary dictionary's grammar line,
+/// else empty), and `senses`, each `{text, tags}`.
 fn writeHit(s: *std.json.Stringify, text: []const u8, hit: dict.Hit) !void {
     const e = hit.entry;
     try s.objectField("term");
@@ -195,6 +244,8 @@ fn writeHit(s: *std.json.Stringify, text: []const u8, hit: dict.Hit) !void {
     }
     try s.objectField("tags");
     try writeTags(s, e.tags);
+    try s.objectField("headline");
+    try s.write(e.headline);
     try s.objectField("senses");
     try s.beginArray();
     for (e.glossary, 0..) |gloss, i| {
@@ -258,6 +309,7 @@ pub const Install = struct {
     alloc: std.mem.Allocator,
     io: std.Io,
     slot: Slot,
+    language: Language,
     root: []u8,
     staging: []u8,
 
@@ -272,9 +324,10 @@ pub const Install = struct {
 
     pub const Phase = enum { extracting, indexing, done };
 
-    /// Opens the zip at `zip_path` and decides its slot. Heap-allocated:
-    /// `reader` points into `read_buf` and the entries are read through it.
-    pub fn begin(alloc: std.mem.Allocator, io: std.Io, zip_path: []const u8, root: []const u8) !*Install {
+    /// Opens the zip at `zip_path` and decides its slot among `language`'s.
+    /// Heap-allocated: `reader` points into `read_buf` and the entries are
+    /// read through it.
+    pub fn begin(alloc: std.mem.Allocator, io: std.Io, zip_path: []const u8, root: []const u8, language: Language) !*Install {
         const self = try alloc.create(Install);
         errdefer alloc.destroy(self);
 
@@ -287,6 +340,7 @@ pub const Install = struct {
             .alloc = alloc,
             .io = io,
             .slot = .terms,
+            .language = language,
             .root = try alloc.dupe(u8, root),
             .staging = undefined,
             .zip_file = zip_file,
@@ -369,6 +423,7 @@ pub const Install = struct {
         }
         self.extracted = end;
         if (self.extracted < self.entries.items.len) return;
+        try self.checkLanguage(staging);
 
         switch (try dict.openOrBeginBuild(self.alloc, self.io, self.staging)) {
             .building => |b| self.builder = b,
@@ -382,11 +437,28 @@ pub const Install = struct {
         self.phase = .indexing;
     }
 
+    /// Refuses a dictionary whose `index.json` says it's for another of
+    /// the four languages (`sourceLanguage`, which the Wiktionary
+    /// dictionaries set): installing wty-de-en as French would only ever
+    /// find nothing. One that doesn't say, or names a language this app
+    /// doesn't read, is taken at its word.
+    fn checkLanguage(self: *Install, staging: std.Io.Dir) !void {
+        const bytes = staging.readFileAlloc(self.io, "index.json", self.alloc, .limited(dict.max_index_bytes)) catch return;
+        defer self.alloc.free(bytes);
+        const Index = struct { sourceLanguage: []const u8 = "" };
+        const parsed = std.json.parseFromSlice(Index, self.alloc, bytes, .{ .ignore_unknown_fields = true }) catch return;
+        defer parsed.deinit();
+        const declared = Language.parse(parsed.value.sourceLanguage) orelse return;
+        if (declared != self.language) return error.DictionaryIsForAnotherLanguage;
+    }
+
     /// Moves the finished `index.sqlite3` into the slot's directory,
     /// replacing what was there.
     fn keepIndex(self: *Install) !void {
         const cwd = std.Io.Dir.cwd();
-        const slot_dir = try std.fs.path.join(self.alloc, &.{ self.root, self.slot.dirName() });
+        const dir = try languageDir(self.alloc, self.root, self.language);
+        defer self.alloc.free(dir);
+        const slot_dir = try std.fs.path.join(self.alloc, &.{ dir, self.slot.dirName() });
         defer self.alloc.free(slot_dir);
         cwd.deleteTree(self.io, slot_dir) catch {};
         try cwd.createDirPath(self.io, slot_dir);
@@ -416,7 +488,7 @@ pub const Install = struct {
             .done => {},
         }
         var s: std.json.Stringify = .{ .writer = w };
-        try s.write(.{ .slot = @tagName(self.slot), .phase = @tagName(self.phase), .done = done, .total = total });
+        try s.write(.{ .slot = @tagName(self.slot), .language = self.language.code(), .phase = @tagName(self.phase), .done = done, .total = total });
     }
 };
 

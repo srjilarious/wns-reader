@@ -105,6 +105,8 @@
 
   function viewW() { return window.innerWidth; }
   function viewH() { return window.innerHeight; }
+  // The side margin is the reader's setting; top and bottom keep this.
+  const marginY = 28;
   function margin() { return config.margin; }
 
   function decideVertical() {
@@ -191,6 +193,7 @@
     de.style.setProperty("writing-mode", mode, "important");
     document.body.style.setProperty("writing-mode", mode, "important");
     de.style.setProperty("--wns-m", margin() + "px");
+    de.style.setProperty("--wns-my", marginY + "px");
     de.style.setProperty("--wns-w", viewW() + "px");
     de.style.setProperty("--wns-h", viewH() + "px");
     const s = scroller();
@@ -390,13 +393,71 @@
 
   let touch = null;
 
+  // Press and hold on a character, then drag, to choose exactly what to
+  // look up: part of a long German compound, or a phrase. The span stays
+  // in the paragraph the press started in, and is drawn as it grows;
+  // letting go sends it (bridge.onSelect) instead of a tap.
+  const holdMs = 450;
+  const holdSlop = 10;
+  let holdTimer = null;
+  let picking = null; // { block, anchor, focus }
+  // preventDefault on the touchend should stop the click that follows; a
+  // click arriving anyway within this window is the same gesture's.
+  let swallowUntil = 0;
+
+  function showPick() {
+    const a = Math.min(picking.anchor, picking.focus);
+    const b = Math.max(picking.anchor, picking.focus) + 1;
+    const r = rangeFor(picking.block, a, b);
+    setHighlight("sel", r ? [r] : []);
+  }
+
   document.addEventListener("touchstart", (e) => {
+    clearTimeout(holdTimer);
+    picking = null;
     if (e.touches.length !== 1) { touch = null; return; }
     const t = e.touches[0];
     touch = { x: t.clientX, y: t.clientY, time: Date.now() };
+    holdTimer = setTimeout(() => {
+      if (!touch) return;
+      const h = hit(touch.x, touch.y);
+      if (!h) return;
+      picking = { block: h.block, anchor: h.cp, focus: h.cp };
+      showPick();
+    }, holdMs);
   }, { passive: true });
 
+  document.addEventListener("touchmove", (e) => {
+    const t = e.touches[0];
+    if (!picking) {
+      if (touch && t && (Math.abs(t.clientX - touch.x) > holdSlop || Math.abs(t.clientY - touch.y) > holdSlop)) clearTimeout(holdTimer);
+      return;
+    }
+    e.preventDefault();
+    const h = t && hit(t.clientX, t.clientY);
+    if (h && h.block === picking.block && h.cp !== picking.focus) {
+      picking.focus = h.cp;
+      showPick();
+    }
+  }, { passive: false });
+
+  document.addEventListener("touchcancel", () => {
+    clearTimeout(holdTimer);
+    picking = null;
+    touch = null;
+  });
+
   document.addEventListener("touchend", (e) => {
+    clearTimeout(holdTimer);
+    if (picking) {
+      e.preventDefault();
+      swallowUntil = Date.now() + 600;
+      const p = picking;
+      picking = null;
+      touch = null;
+      bridge.onSelect(p.block, Math.min(p.anchor, p.focus), Math.max(p.anchor, p.focus) + 1);
+      return;
+    }
     if (!touch) return;
     const t = e.changedTouches[0];
     const dx = t.clientX - touch.x;
@@ -413,6 +474,7 @@
 
   document.addEventListener("click", (e) => {
     e.preventDefault();
+    if (Date.now() < swallowUntil) return;
     const link = e.target.closest && e.target.closest("a[href]");
     const x = e.clientX;
     const y = e.clientY;
@@ -504,7 +566,14 @@
       resizeTimer = setTimeout(() => {
         const keep = firstBlockOn(page);
         layout();
-        show(target({ kind: "block", block: keep }));
+        // The page shrinks to make room for the lookup panel and grows
+        // back when it closes: keep the selection in view if there is
+        // one, else the paragraph that was at the top.
+        const sel = highlights.sel[0];
+        const rects = sel ? sel.getClientRects() : [];
+        if (rects.length) show(pageOfRect(rects[0]));
+        else show(target({ kind: "block", block: keep }));
+        drawHighlights();
       }, 150);
     });
   }

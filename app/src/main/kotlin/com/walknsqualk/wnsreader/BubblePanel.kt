@@ -11,7 +11,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -114,6 +118,7 @@ fun BubblePanel(
     learning: Boolean,
     studying: Boolean,
     where: BubbleRef,
+    language: Language,
     askAi: suspend (highlight: String?, fresh: Boolean) -> AiOutcome,
     askQuiz: suspend (unfamiliar: List<String>, fresh: Boolean) -> AiOutcome,
     askFollowUp: suspend (translation: String, chatKey: String, history: List<ChatTurn>, question: String) -> ChatOutcome,
@@ -127,7 +132,53 @@ fun BubblePanel(
     modifier: Modifier = Modifier,
     unit: String = "Bubble",
     lookupAt: Int? = null,
+    lookupSpan: IntRange? = null,
+    textScale: Float = 1f,
+    onTextScale: ((delta: Int) -> Unit)? = null,
     onWordChange: (IntRange?) -> Unit = {},
+) {
+    // Every size in the panel is in sp, so scaling the font scale scales
+    // the panel's text, and nothing else.
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * textScale)) {
+        PanelContent(
+            text, position, count, side, aiEnabled, aiLabel, bookmarked, restore, learning, studying, where, language,
+            askAi, askQuiz, askFollowUp, onStudyChange, onSideChange, onAddCard, onToggleBookmark, onPrevious, onNext, onClose,
+            modifier, unit, lookupAt, lookupSpan, onTextScale, onWordChange,
+        )
+    }
+}
+
+@Composable
+private fun PanelContent(
+    text: String,
+    position: Int,
+    count: Int,
+    side: PanelSide,
+    aiEnabled: Boolean,
+    aiLabel: String,
+    bookmarked: Boolean,
+    restore: Bookmark?,
+    learning: Boolean,
+    studying: Boolean,
+    where: BubbleRef,
+    language: Language,
+    askAi: suspend (highlight: String?, fresh: Boolean) -> AiOutcome,
+    askQuiz: suspend (unfamiliar: List<String>, fresh: Boolean) -> AiOutcome,
+    askFollowUp: suspend (translation: String, chatKey: String, history: List<ChatTurn>, question: String) -> ChatOutcome,
+    onStudyChange: (Boolean) -> Unit,
+    onSideChange: (PanelSide) -> Unit,
+    onAddCard: (CardRequest) -> Unit,
+    onToggleBookmark: (word: String?, wordStart: Int) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier,
+    unit: String,
+    lookupAt: Int?,
+    lookupSpan: IntRange?,
+    onTextScale: ((delta: Int) -> Unit)?,
+    onWordChange: (IntRange?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var lookup by remember(text) { mutableStateOf<LookupResult?>(null) }
@@ -144,9 +195,31 @@ fun BubblePanel(
         tokens = if (studying) withContext(Dispatchers.IO) { Learner.scan(text) } else emptyList()
     }
 
+    fun show(result: LookupResult) {
+        lookup = result
+        focused = 0
+        view = PanelView.DICTIONARY
+        if (learning && result.found) {
+            scope.launch {
+                withContext(Dispatchers.IO) { Learner.lookup(result.groups.first(), where) }
+                logged++
+            }
+        }
+    }
+
+    // Exactly [span] (codepoints of the text), as press-and-hold chose it:
+    // only that text is looked up, so part of a long compound can be.
+    fun lookUpSpan(span: IntRange) {
+        val part = text.codepointSlice(span)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { NativeCore.lookup(part, 0, language) }.getOrNull() } ?: return@launch
+            show(if (result.found) result.copy(start = result.start + span.first) else result)
+        }
+    }
+
     fun lookUp(at: Int) {
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { NativeCore.lookup(text, at) }.getOrNull() } ?: return@launch
+            val result = withContext(Dispatchers.IO) { runCatching { NativeCore.lookup(text, at, language) }.getOrNull() } ?: return@launch
             lookup = result
             focused = 0
             view = PanelView.DICTIONARY
@@ -162,10 +235,15 @@ fun BubblePanel(
         if (lookupAt != null && lookupAt >= 0) lookUp(lookupAt)
     }
 
+    // Opened by press-and-hold on the page: look up exactly that span.
+    LaunchedEffect(text, lookupSpan) {
+        if (lookupSpan != null && !lookupSpan.isEmpty()) lookUpSpan(lookupSpan)
+    }
+
     // Opened from a bookmark: look its word up again and focus it.
     LaunchedEffect(text, restore) {
         val mark = restore?.takeIf { it.word.isNotEmpty() } ?: return@LaunchedEffect
-        val result = withContext(Dispatchers.IO) { runCatching { NativeCore.lookup(text, mark.wordStart) }.getOrNull() } ?: return@LaunchedEffect
+        val result = withContext(Dispatchers.IO) { runCatching { NativeCore.lookup(text, mark.wordStart, language) }.getOrNull() } ?: return@LaunchedEffect
         lookup = result
         focused = result.groups.indexOfFirst { it.term == mark.word }.coerceAtLeast(0)
         view = PanelView.DICTIONARY
@@ -245,6 +323,7 @@ fun BubblePanel(
                 spanEnd = current.start + word.length,
                 glossary = word.senses.map { it.text },
                 ai = aiAnswer.orEmpty(),
+                grammar = word.headline,
             )
             aiAnswer != null -> CardRequest("sentence", text, "", 0, 0, emptyList(), aiAnswer)
             else -> return
@@ -291,6 +370,10 @@ fun BubblePanel(
                 Text(if (bookmarked) "★ Marked" else "☆ Mark", fontSize = 18.sp)
             }
             PinMenu(side, onSideChange)
+            if (onTextScale != null) {
+                TextButton(onClick = { onTextScale(-10) }) { Text("A−", fontSize = 16.sp) }
+                TextButton(onClick = { onTextScale(10) }) { Text("A+", fontSize = 18.sp) }
+            }
         }
         HorizontalDivider(color = Color.LightGray)
 
@@ -299,6 +382,7 @@ fun BubblePanel(
             highlight = highlight,
             tokens = tokens,
             onCharTap = ::lookUp,
+            onSpanSelect = ::lookUpSpan,
             modifier = Modifier
                 .heightIn(max = 220.dp)
                 .verticalScroll(rememberScrollState())
@@ -594,8 +678,18 @@ private fun Hint(text: String) {
  * codepoints, so a non-BMP kanji is one character on both sides.
  */
 @Composable
-private fun BubbleText(text: String, highlight: IntRange?, tokens: List<StudyToken>, onCharTap: (Int) -> Unit, modifier: Modifier) {
+private fun BubbleText(
+    text: String,
+    highlight: IntRange?,
+    tokens: List<StudyToken>,
+    onCharTap: (Int) -> Unit,
+    onSpanSelect: (IntRange) -> Unit,
+    modifier: Modifier,
+) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    // Press and hold, then drag: the span being chosen, shown as it grows.
+    var picking by remember(text) { mutableStateOf<IntRange?>(null) }
+    val shown = picking ?: highlight
     val codepoints = text.codePointCount(0, text.length)
     fun utf16(cp: Int) = text.offsetByCodePoints(0, cp.coerceIn(0, codepoints))
     val annotated = buildAnnotatedString {
@@ -608,8 +702,8 @@ private fun BubbleText(text: String, highlight: IntRange?, tokens: List<StudyTok
             }
             style?.let { addStyle(it, utf16(t.start), utf16(t.start + t.length)) }
         }
-        if (highlight != null && !highlight.isEmpty()) {
-            addStyle(SpanStyle(background = Color(0xFFD8D8D8), textDecoration = TextDecoration.Underline), utf16(highlight.first), utf16(highlight.last + 1))
+        if (shown != null && !shown.isEmpty()) {
+            addStyle(SpanStyle(background = Color(0xFFD8D8D8), textDecoration = TextDecoration.Underline), utf16(shown.first), utf16(shown.last + 1))
         }
     }
     Text(
@@ -617,11 +711,31 @@ private fun BubbleText(text: String, highlight: IntRange?, tokens: List<StudyTok
         fontSize = 30.sp,
         lineHeight = 46.sp,
         onTextLayout = { layout = it },
-        modifier = modifier.pointerInput(text) {
-            detectTapGestures { position ->
-                layout?.let { l -> codepointAt(l, text, position)?.let(onCharTap) }
+        modifier = modifier
+            .pointerInput(text) {
+                detectTapGestures { position ->
+                    layout?.let { l -> codepointAt(l, text, position)?.let(onCharTap) }
+                }
             }
-        },
+            .pointerInput(text) {
+                var anchor = -1
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { position ->
+                        anchor = layout?.let { codepointAt(it, text, position) } ?: -1
+                        picking = if (anchor >= 0) anchor..anchor else null
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        val at = layout?.let { codepointAt(it, text, change.position) }
+                        if (anchor >= 0 && at != null) picking = minOf(anchor, at)..maxOf(anchor, at)
+                    },
+                    onDragEnd = {
+                        picking?.let(onSpanSelect)
+                        picking = null
+                    },
+                    onDragCancel = { picking = null },
+                )
+            },
     )
 }
 
@@ -655,6 +769,9 @@ private fun WordEntry(group: WordGroup, expanded: Boolean, onClick: () -> Unit) 
             if (group.reading.isNotEmpty() && group.reading != group.term) {
                 Text(group.reading, fontSize = 20.sp)
             }
+        }
+        if (group.headline.isNotEmpty() && group.headline != group.term) {
+            Text(group.headline, fontSize = 16.sp, maxLines = if (expanded) 4 else 1, overflow = TextOverflow.Ellipsis)
         }
         val meta = listOfNotNull(group.frequency?.let { "freq $it" }, group.reason?.let { "← $it" })
         if (meta.isNotEmpty()) Text(meta.joinToString("   "), fontSize = 16.sp, color = Color.DarkGray)

@@ -101,8 +101,12 @@ class AnkiDroid(private val context: Context) {
 /** One field as native/src/cards.zig rendered it. */
 data class CardField(val field: String, val source: String, val value: String, val preview: String)
 
-/** A card's fields, rendered, and the word audio's URL (empty when off). */
-data class RenderedCard(val fields: List<CardField>, val audioUrl: String) {
+/**
+ * A card's fields, rendered, and the word audio's URL (empty when off).
+ * With [audioLookup], [audioUrl] is a Wiktionary query to send first,
+ * whose answer names the recording ([CardMaker.fetchAudio]).
+ */
+data class RenderedCard(val fields: List<CardField>, val audioUrl: String, val audioLookup: Boolean = false) {
     fun uses(source: String): Boolean = fields.any { it.source == source }
 
     companion object {
@@ -114,6 +118,7 @@ data class RenderedCard(val fields: List<CardField>, val audioUrl: String) {
                     CardField(f.getString("field"), f.getString("source"), f.getString("value"), f.getString("preview"))
                 },
                 audioUrl = json.getString("audio_url"),
+                audioLookup = json.optBoolean("audio_lookup"),
             )
         }
     }
@@ -132,13 +137,16 @@ data class CardRequest(
     val spanEnd: Int,
     val glossary: List<String>,
     val ai: String,
+    /** The headword's grammar line (the `grammar` field source), if the dictionary has one. */
+    val grammar: String = "",
 )
 
 /** The word audio, once looked for. */
 sealed interface CardAudio {
     data object Off : CardAudio
     data object Checking : CardAudio
-    class Found(val mp3: ByteArray) : CardAudio
+    /** A clip, and the file extension to store it under ("mp3", "ogg", "wav"). */
+    class Found(val bytes: ByteArray, val extension: String = "mp3") : CardAudio
     data object Missing : CardAudio
     data class Failed(val message: String) : CardAudio
 }
@@ -163,6 +171,7 @@ object CardMaker {
             .put("book", book)
             .put("page", page)
             .put("audio_template", prefs.ankiAudioUrl)
+            .put("grammar", request.grammar)
             .put("fields", Defaults.fieldMapsJson(prefs.ankiFields))
 
     fun render(note: JSONObject): RenderedCard = RenderedCard.from(NativeCore.renderCard(note))
@@ -172,10 +181,28 @@ object CardMaker {
      * clip of with a fixed "not available" recording, recognised by its MD5
      * (gw-yomi's `jpod_missing_md5`); AnkiDroid has no AnkiConnect-style
      * `skipHash`, so it's checked here.
+     *
+     * A Wiktionary card ([RenderedCard.audioLookup]) asks Wiktionary which
+     * recordings [term]'s page has first, and the Zig core picks the one in
+     * [language] (Wiktionary's own, else Lingua Libre's) to download.
+     * Wikimedia asks clients to name themselves, hence the User-Agent.
      */
-    suspend fun fetchAudio(prefs: Prefs, url: String): CardAudio {
+    suspend fun fetchAudio(prefs: Prefs, card: RenderedCard, term: String, language: Language): CardAudio {
+        val url = card.audioUrl
         if (url.isEmpty()) return CardAudio.Off
         return try {
+            if (card.audioLookup) {
+                val (status, body) = Network.fetch(wikimediaRequest(url))
+                if (status !in 200..299) return CardAudio.Failed("Wiktionary: HTTP $status")
+                val file = withContext(Dispatchers.Default) { NativeCore.pickAudio(language, term, body.toString(Charsets.UTF_8)) }
+                    ?: return CardAudio.Missing
+                val (fileStatus, clip) = Network.fetch(wikimediaRequest(file))
+                return when {
+                    fileStatus !in 200..299 -> CardAudio.Failed("HTTP $fileStatus")
+                    clip.isEmpty() -> CardAudio.Missing
+                    else -> CardAudio.Found(clip, file.substringAfterLast('.').lowercase().ifEmpty { "ogg" })
+                }
+            }
             val (status, body) = Network.fetch(Request.Builder().url(url).build())
             when {
                 status !in 200..299 -> CardAudio.Failed("HTTP $status")
@@ -190,6 +217,9 @@ object CardMaker {
             CardAudio.Failed(e.message ?: e.javaClass.simpleName)
         }
     }
+
+    private fun wikimediaRequest(url: String): Request =
+        Request.Builder().url(url).header("User-Agent", "wns-reader/1.0 (Android e-reader; card audio)").build()
 
     suspend fun add(context: Context, prefs: Prefs, card: RenderedCard, image: ByteArray?, audio: CardAudio): AddOutcome =
         try {
@@ -214,7 +244,7 @@ object CardMaker {
             // Media file names have to be unique: AnkiDroid's media folder is flat.
             val stamp = System.currentTimeMillis()
             val imageTag = if (image != null && card.uses("image")) anki.addMedia(image, "wns-reader-$stamp.jpg", "image") else null
-            val audioTag = if (audio is CardAudio.Found && card.uses("audio")) anki.addMedia(audio.mp3, "wns-reader-$stamp.mp3", "audio") else null
+            val audioTag = if (audio is CardAudio.Found && card.uses("audio")) anki.addMedia(audio.bytes, "wns-reader-$stamp.${audio.extension}", "audio") else null
 
             val values = noteFields.map { name ->
                 val field = card.fields.firstOrNull { it.field == name }

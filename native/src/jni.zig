@@ -38,6 +38,7 @@ const cards = @import("cards.zig");
 const bookmarks = @import("bookmarks.zig");
 const study = @import("study.zig");
 const FrequencyOrder = @import("gw_yomi").dict.FrequencyOrder;
+const Language = @import("gw_yomi").lang.Language;
 
 const log_tag = "wnscore";
 
@@ -239,48 +240,60 @@ fn splitSentences(in: ebook.SplitInput, w: *std.Io.Writer) anyerror!void {
 
 // ---- dictionaries ------------------------------------------------------------
 
-/// `openDictionaries(root: ByteArray, order: ByteArray): ByteArray` --
-/// (re)opens what's installed under `root`; returns the status.
-export fn Java_com_walknsqualk_wnsreader_NativeCore_openDictionaries(env: *c.JNIEnv, _: c.jclass, root_array: c.jbyteArray, order_array: c.jbyteArray) c.jbyteArray {
+/// A language code from Kotlin ("ja", "de", "fr", "es").
+fn readLanguage(env: *c.JNIEnv, array: c.jbyteArray) !Language {
+    const code = try readByteArray(env, array);
+    defer gpa.free(code);
+    return Language.parse(code) orelse error.UnknownLanguage;
+}
+
+/// `openDictionaries(root: ByteArray, language: ByteArray, order: ByteArray): ByteArray`
+/// -- (re)opens what's installed under `root` for `language`; returns its status.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_openDictionaries(env: *c.JNIEnv, _: c.jclass, root_array: c.jbyteArray, language_array: c.jbyteArray, order_array: c.jbyteArray) c.jbyteArray {
     const root = readByteArray(env, root_array) catch |err| return errorJson(env, err);
     defer gpa.free(root);
+    const language = readLanguage(env, language_array) catch |err| return errorJson(env, err);
     const order_name = readByteArray(env, order_array) catch |err| return errorJson(env, err);
     defer gpa.free(order_name);
 
-    dicts.reopen(root, FrequencyOrder.parse(order_name) orelse .rank);
-    return dictionaryStatus(env);
+    dicts.reopen(root, language, FrequencyOrder.parse(order_name) orelse .rank);
+    return dictionaryStatus(env, language);
 }
 
-/// `dictionaryStatus(): ByteArray` -- see `Library.writeStatus`.
-export fn Java_com_walknsqualk_wnsreader_NativeCore_dictionaryStatus(env: *c.JNIEnv, _: c.jclass) c.jbyteArray {
-    return dictionaryStatus(env);
+/// `dictionaryStatus(language: ByteArray): ByteArray` -- see `Library.writeStatus`.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_dictionaryStatus(env: *c.JNIEnv, _: c.jclass, language_array: c.jbyteArray) c.jbyteArray {
+    const language = readLanguage(env, language_array) catch |err| return errorJson(env, err);
+    return dictionaryStatus(env, language);
 }
 
-fn dictionaryStatus(env: *c.JNIEnv) c.jbyteArray {
+fn dictionaryStatus(env: *c.JNIEnv, language: Language) c.jbyteArray {
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    dicts.writeStatus(&out.writer) catch |err| return errorJson(env, err);
+    dicts.writeStatus(language, &out.writer) catch |err| return errorJson(env, err);
     return newByteArray(env, out.written());
 }
 
-/// `lookup(text: ByteArray, at: Int): ByteArray` -- see `Library.writeLookup`.
-export fn Java_com_walknsqualk_wnsreader_NativeCore_lookup(env: *c.JNIEnv, _: c.jclass, text_array: c.jbyteArray, at: c.jint) c.jbyteArray {
+/// `lookup(text: ByteArray, at: Int, language: ByteArray): ByteArray` -- see `Library.writeLookup`.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_lookup(env: *c.JNIEnv, _: c.jclass, text_array: c.jbyteArray, at: c.jint, language_array: c.jbyteArray) c.jbyteArray {
     const text = readByteArray(env, text_array) catch |err| return errorJson(env, err);
     defer gpa.free(text);
+    const language = readLanguage(env, language_array) catch |err| return errorJson(env, err);
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    dicts.writeLookup(gpa, text, @intCast(@max(at, 0)), &out.writer) catch |err| return errorJson(env, err);
+    dicts.writeLookup(gpa, language, text, @intCast(@max(at, 0)), &out.writer) catch |err| return errorJson(env, err);
     return newByteArray(env, out.written());
 }
 
-/// `installBegin(zip: ByteArray, root: ByteArray): ByteArray` -- starts
-/// installing a Yomitan zip and returns its first progress report. The
-/// slot it will replace is closed first, so its file can be swapped.
-export fn Java_com_walknsqualk_wnsreader_NativeCore_installBegin(env: *c.JNIEnv, _: c.jclass, zip_array: c.jbyteArray, root_array: c.jbyteArray) c.jbyteArray {
+/// `installBegin(zip: ByteArray, root: ByteArray, language: ByteArray): ByteArray`
+/// -- starts installing a Yomitan zip as one of `language`'s dictionaries
+/// and returns its first progress report. The slot it will replace is
+/// closed first, so its file can be swapped.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_installBegin(env: *c.JNIEnv, _: c.jclass, zip_array: c.jbyteArray, root_array: c.jbyteArray, language_array: c.jbyteArray) c.jbyteArray {
     const zip = readByteArray(env, zip_array) catch |err| return errorJson(env, err);
     defer gpa.free(zip);
     const root = readByteArray(env, root_array) catch |err| return errorJson(env, err);
     defer gpa.free(root);
+    const language = readLanguage(env, language_array) catch |err| return errorJson(env, err);
 
     install_mutex.lockUncancelable(io());
     defer install_mutex.unlock(io());
@@ -288,8 +301,8 @@ export fn Java_com_walknsqualk_wnsreader_NativeCore_installBegin(env: *c.JNIEnv,
         old.deinit();
         install = null;
     }
-    const started = dictionaries.Install.begin(gpa, io(), zip, root) catch |err| return errorJson(env, err);
-    dicts.closeSlot(started.slot);
+    const started = dictionaries.Install.begin(gpa, io(), zip, root, language) catch |err| return errorJson(env, err);
+    dicts.closeSlot(language, started.slot);
     install = started;
     return installProgress(env, started);
 }
@@ -448,6 +461,15 @@ export fn Java_com_walknsqualk_wnsreader_NativeCore_deleteBookmark(env: *c.JNIEn
 }
 
 // ---- cards --------------------------------------------------------------------
+
+/// `pickAudio(pick: ByteArray): ByteArray` -- see `cards.writeAudioPick`.
+export fn Java_com_walknsqualk_wnsreader_NativeCore_pickAudio(env: *c.JNIEnv, _: c.jclass, json_array: c.jbyteArray) c.jbyteArray {
+    return jsonCall(cards.AudioPick, env, json_array, struct {
+        fn call(in: cards.AudioPick, w: *std.Io.Writer) !void {
+            try cards.writeAudioPick(gpa, in, w);
+        }
+    }.call);
+}
 
 /// `cardFields(note: ByteArray): ByteArray` -- see `cards.writeFields`.
 export fn Java_com_walknsqualk_wnsreader_NativeCore_cardFields(env: *c.JNIEnv, _: c.jclass, json_array: c.jbyteArray) c.jbyteArray {

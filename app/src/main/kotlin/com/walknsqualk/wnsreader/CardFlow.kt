@@ -91,6 +91,7 @@ private enum class CardStage { CROP, PREVIEW, EDIT }
 @Composable
 fun CardFlow(
     prefs: Prefs,
+    language: Language,
     bookId: Int,
     page: LoadedPage?,
     bubble: Block?,
@@ -113,7 +114,7 @@ fun CardFlow(
     LaunchedEffect(card) {
         if (card != null && card.uses("audio") && card.audioUrl.isNotEmpty()) {
             audio = CardAudio.Checking
-            audio = CardMaker.fetchAudio(prefs, card.audioUrl)
+            audio = CardMaker.fetchAudio(prefs, card, current.optString("term"), language)
         }
     }
 
@@ -176,6 +177,7 @@ fun CardFlow(
             )
             stage == CardStage.EDIT -> EditView(
                 note = current,
+                language = language,
                 askDefine = askDefine,
                 onApply = { edited ->
                     current = edited
@@ -421,6 +423,7 @@ private sealed interface SelectionLookup {
 @Composable
 private fun EditView(
     note: JSONObject,
+    language: Language,
     askDefine: (suspend (String) -> DefineOutcome)?,
     onApply: (JSONObject) -> Unit,
     onCancel: () -> Unit,
@@ -438,6 +441,7 @@ private fun EditView(
         mutableStateOf(if (glossary == null) "" else (0 until glossary.length()).joinToString("\n") { glossary.getString(it) })
     }
     var notes by remember { mutableStateOf(note.optString("ai")) }
+    var grammar by remember { mutableStateOf(note.optString("grammar")) }
     var lookup by remember { mutableStateOf<SelectionLookup>(SelectionLookup.None) }
 
     fun utf16(cp: Int) = sentence.offsetByCodePoints(0, cp.coerceIn(0, codepoints))
@@ -449,13 +453,14 @@ private fun EditView(
         lookup = SelectionLookup.Looking
         scope.launch {
             val length = text.codePointCount(0, text.length)
-            val result = withContext(Dispatchers.IO) { runCatching { NativeCore.lookup(text, 0) }.getOrNull() }
+            val result = withContext(Dispatchers.IO) { runCatching { NativeCore.lookup(text, 0, language) }.getOrNull() }
             // Only a match of the whole selection counts: anything shorter
             // is what the reader is trying to get past.
             val whole = result?.groups?.firstOrNull { it.length == length }
             if (whole != null) {
                 term = whole.term
                 reading = whole.reading
+                grammar = whole.headline
                 meaning = whole.senses.joinToString("\n") { it.text }
                 lookup = SelectionLookup.Dictionary(whole.term)
             } else {
@@ -475,6 +480,7 @@ private fun EditView(
                 is DefineOutcome.Found -> {
                     term = outcome.form.ifEmpty { text }
                     reading = outcome.reading
+                    grammar = outcome.grammar
                     meaning = outcome.meaning
                     SelectionLookup.Ai
                 }
@@ -508,6 +514,7 @@ private fun EditView(
         edited.put("span_end", if (word) end else 0)
         edited.put("glossary", JSONArray(meaning.lines().map { it.trim() }.filter { it.isNotEmpty() }))
         edited.put("ai", notes)
+        edited.put("grammar", if (word) grammar.trim() else "")
         onApply(edited)
     }
 
@@ -555,6 +562,7 @@ private fun EditView(
             HorizontalDivider(color = Color.LightGray)
             EditField("Word", term, enabled = end > start) { term = it }
             EditField("Reading", reading, enabled = end > start) { reading = it }
+            EditField("Grammar (gender, plural, principal parts)", grammar, enabled = end > start, singleLine = false) { grammar = it }
             EditField("Meaning (one sense per line)", meaning, singleLine = false) { meaning = it }
             EditField("AI notes", notes, singleLine = false) { notes = it }
         }

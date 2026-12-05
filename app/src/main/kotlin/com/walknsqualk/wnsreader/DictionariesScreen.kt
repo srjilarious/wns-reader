@@ -19,6 +19,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +49,7 @@ private sealed interface InstallState {
     data object Idle : InstallState
     data class Running(val zip: String, val progress: InstallProgress?) : InstallState
     data class Failed(val zip: String, val message: String) : InstallState
-    data class Finished(val zip: String, val slot: String) : InstallState
+    data class Finished(val zip: String, val slot: String, val language: Language) : InstallState
 }
 
 /**
@@ -58,6 +60,11 @@ private sealed interface InstallState {
  * (gw-yomi's `dict.Builder`, one bank file per step) and keeps only the
  * index. A term dictionary replaces the term dictionary; a frequency
  * list replaces the frequency list.
+ *
+ * Each language has its own pair, picked with the tabs at the top: a zip
+ * is installed for the language showing. One that says in its
+ * `index.json` which language it's for (the Wiktionary ones do) is
+ * refused for any other.
  */
 @Composable
 fun DictionariesScreen(prefs: Prefs, onBack: () -> Unit) {
@@ -66,21 +73,22 @@ fun DictionariesScreen(prefs: Prefs, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val root = remember { Paths.installedDictionaries(context).absolutePath }
 
+    var language by remember { mutableStateOf(Language.JA) }
     var status by remember { mutableStateOf<DictionaryStatus?>(null) }
     var zips by remember { mutableStateOf<List<File>>(emptyList()) }
     var install by remember { mutableStateOf<InstallState>(InstallState.Idle) }
     var installJob by remember { mutableStateOf<Job?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
-    var order by remember { mutableStateOf(prefs.frequencyOrder) }
+    var order by remember(language) { mutableStateOf(prefs.frequencyOrder(language)) }
     val installing = install is InstallState.Running
 
-    LaunchedEffect(refresh) {
+    LaunchedEffect(refresh, language) {
         withContext(Dispatchers.IO) {
             Paths.dictionaryDownloads.mkdirs()
             zips = Paths.dictionaryDownloads.listFiles { f -> f.isFile && f.name.endsWith(".zip", ignoreCase = true) }
                 ?.sortedBy { it.name.lowercase() }
                 .orEmpty()
-            status = runCatching { NativeCore.dictionaries() }.getOrNull()
+            status = runCatching { NativeCore.dictionaries(language) }.getOrNull()
         }
     }
 
@@ -101,22 +109,29 @@ fun DictionariesScreen(prefs: Prefs, onBack: () -> Unit) {
     BackHandler(enabled = installing) { }
 
     fun startInstall(zip: File) {
+        val target = language
         installJob = scope.launch {
             install = InstallState.Running(zip.name, null)
             install = withContext(Dispatchers.IO) {
                 try {
-                    var progress = NativeCore.beginInstall(zip.absolutePath, root)
+                    var progress = NativeCore.beginInstall(zip.absolutePath, root, target)
                     while (!progress.finished && isActive) {
                         withContext(Dispatchers.Main) { install = InstallState.Running(zip.name, progress) }
                         progress = NativeCore.stepInstall()
                     }
-                    NativeCore.openDictionaries(root, prefs.frequencyOrder)
-                    InstallState.Finished(zip.name, progress.slot)
+                    NativeCore.openDictionaries(root, target, prefs.frequencyOrder(target))
+                    InstallState.Finished(zip.name, progress.slot, target)
                 } catch (e: NativeException) {
                     // Whatever was there before may have been closed for
                     // the swap; reopen what's still installed.
-                    runCatching { NativeCore.openDictionaries(root, prefs.frequencyOrder) }
-                    InstallState.Failed(zip.name, e.message ?: "unknown error")
+                    runCatching { NativeCore.openDictionaries(root, target, prefs.frequencyOrder(target)) }
+                    InstallState.Failed(
+                        zip.name,
+                        when (e.message) {
+                            "DictionaryIsForAnotherLanguage" -> "it says it's for another language. Pick its language's tab and install it there."
+                            else -> e.message ?: "unknown error"
+                        },
+                    )
                 }
             }
             refresh++
@@ -131,7 +146,19 @@ fun DictionariesScreen(prefs: Prefs, onBack: () -> Unit) {
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Section("Installed")
+            Row {
+                Language.entries.forEach { l ->
+                    TextButton(onClick = { language = l }, enabled = !installing) {
+                        Text(
+                            l.label,
+                            fontSize = 18.sp,
+                            fontWeight = if (l == language) FontWeight.Bold else FontWeight.Normal,
+                            textDecoration = if (l == language) TextDecoration.Underline else TextDecoration.None,
+                        )
+                    }
+                }
+            }
+            Section("Installed for ${language.label}")
             SlotRow("Terms", status?.terms)
             SlotRow("Frequency", status?.frequency)
 
@@ -144,9 +171,10 @@ fun DictionariesScreen(prefs: Prefs, onBack: () -> Unit) {
                             enabled = !installing,
                             onClick = {
                                 order = choice
-                                prefs.frequencyOrder = choice
+                                prefs.setFrequencyOrder(language, choice)
+                                val target = language
                                 scope.launch {
-                                    status = withContext(Dispatchers.IO) { NativeCore.openDictionaries(root, choice) }
+                                    status = withContext(Dispatchers.IO) { NativeCore.openDictionaries(root, target, choice) }
                                 }
                             },
                         )
@@ -158,22 +186,28 @@ fun DictionariesScreen(prefs: Prefs, onBack: () -> Unit) {
             Section("Install")
             Text(
                 "Put Yomitan dictionary zips in ${Paths.dictionaryDownloads.absolutePath}: " +
-                    "a term dictionary such as Jitendex, and optionally a frequency list such as JPDB's.",
+                    if (language == Language.JA) {
+                        "a term dictionary such as Jitendex, and optionally a frequency list such as JPDB's."
+                    } else {
+                        "a term dictionary such as the Wiktionary one for ${language.label} " +
+                            "(wty-${language.code}-en, from yomidevs.github.io/wiktionary-to-yomitan), and optionally a frequency list."
+                    } + " Install installs the zip as a ${language.label} dictionary.",
                 fontSize = 18.sp,
             )
 
             when (val state = install) {
                 is InstallState.Running -> InstallProgressView(state, onCancel = {
                     installJob?.cancel()
+                    val target = language
                     scope.launch(Dispatchers.IO) {
                         NativeCore.cancelInstall()
-                        runCatching { NativeCore.openDictionaries(root, prefs.frequencyOrder) }
+                        runCatching { NativeCore.openDictionaries(root, target, prefs.frequencyOrder(target)) }
                     }
                     install = InstallState.Idle
                     refresh++
                 })
                 is InstallState.Failed -> Text("Installing ${state.zip} failed: ${state.message}", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                is InstallState.Finished -> Text("Installed ${state.zip} as the ${state.slot} dictionary.", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                is InstallState.Finished -> Text("Installed ${state.zip} as the ${state.language.label} ${state.slot} dictionary.", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 InstallState.Idle -> {}
             }
 

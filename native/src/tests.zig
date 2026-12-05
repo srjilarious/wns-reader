@@ -15,6 +15,7 @@ const ebook = @import("ebook.zig");
 const probe_cbz = @embedFile("probe_cbz");
 const mini_dict_zip = @embedFile("mini_dict_zip");
 const mini_freq_zip = @embedFile("mini_freq_zip");
+const mini_de_zip = @embedFile("mini_de_zip");
 const mini_epub = @embedFile("mini_epub");
 
 test {
@@ -129,6 +130,7 @@ const LookupResult = struct {
         tags: []const struct { label: []const u8, category: []const u8 },
         senses: []const struct { text: []const u8, tags: []const struct { label: []const u8, category: []const u8 } },
         spellings: []const struct { term: []const u8, reading: []const u8 },
+        headline: []const u8 = "",
     } = &.{},
 };
 
@@ -136,7 +138,7 @@ fn installZip(alloc: std.mem.Allocator, io: std.Io, scratch: *const Scratch, nam
     try scratch.tmp.dir.writeFile(io, .{ .sub_path = name, .data = bytes });
     const zip = try scratch.join(alloc, name);
     defer alloc.free(zip);
-    const inst = try dictionaries.Install.begin(alloc, io, zip, root);
+    const inst = try dictionaries.Install.begin(alloc, io, zip, root, .ja);
     defer inst.deinit();
     var steps: usize = 0;
     while (inst.phase != .done) : (steps += 1) {
@@ -166,22 +168,22 @@ test "installing Yomitan zips, then a deinflecting lookup ranked by frequency" {
     try std.testing.expectError(error.FileNotFound, root_dir.access(io, ".staging", .{}));
 
     var lib: dictionaries.Library = .{ .alloc = alloc, .io = io };
-    lib.reopen(root, .rank);
-    defer lib.closeSlot(.terms);
-    defer lib.closeSlot(.frequency);
+    lib.reopen(root, .ja, .rank);
+    defer lib.closeSlot(.ja, .terms);
+    defer lib.closeSlot(.ja, .frequency);
 
     var status: std.Io.Writer.Allocating = .init(alloc);
     defer status.deinit();
-    try lib.writeStatus(&status.writer);
+    try lib.writeStatus(.ja, &status.writer);
     try std.testing.expectEqualStrings(
-        \\{"terms":{"installed":true,"title":"Mini Dictionary"},"frequency":{"installed":true,"title":"Mini Frequency"},"order":"rank"}
+        \\{"language":"ja","terms":{"installed":true,"title":"Mini Dictionary"},"frequency":{"installed":true,"title":"Mini Frequency"},"order":"rank"}
     , status.written());
 
     // "食べなかったです", looked up from its first character: the whole
     // thing is 食べる's polite negative past.
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
-    try lib.writeLookup(alloc, "食べなかったです", 0, &out.writer);
+    try lib.writeLookup(alloc, .ja, "食べなかったです", 0, &out.writer);
     const parsed = try std.json.parseFromSlice(LookupResult, alloc, out.written(), .{});
     defer parsed.deinit();
     const result = parsed.value;
@@ -196,7 +198,7 @@ test "installing Yomitan zips, then a deinflecting lookup ranked by frequency" {
 
     // Offsets are codepoints: 今日 starts at the 9th character of this text.
     out.clearRetainingCapacity();
-    try lib.writeLookup(alloc, "食べなかった今日は", 6, &out.writer);
+    try lib.writeLookup(alloc, .ja, "食べなかった今日は", 6, &out.writer);
     const second = try std.json.parseFromSlice(LookupResult, alloc, out.written(), .{});
     defer second.deinit();
     try std.testing.expectEqual(6, second.value.start);
@@ -208,7 +210,7 @@ test "lookup with no dictionary says so instead of failing" {
     var lib: dictionaries.Library = .{ .alloc = std.testing.allocator, .io = std.testing.io };
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
-    try lib.writeLookup(std.testing.allocator, "食べる", 0, &out.writer);
+    try lib.writeLookup(std.testing.allocator, .ja, "食べる", 0, &out.writer);
     try std.testing.expectEqualStrings(
         \\{"found":false,"no_dictionary":true}
     , out.written());
@@ -223,7 +225,7 @@ test "a zip that isn't a Yomitan dictionary is refused" {
     try scratch.tmp.dir.writeFile(io, .{ .sub_path = "book.cbz", .data = probe_cbz });
     const zip = try scratch.join(alloc, "book.cbz");
     defer alloc.free(zip);
-    try std.testing.expectError(error.NotAYomitanDictionary, dictionaries.Install.begin(alloc, io, zip, scratch.path));
+    try std.testing.expectError(error.NotAYomitanDictionary, dictionaries.Install.begin(alloc, io, zip, scratch.path, .ja));
 }
 
 test "codepoint offsets convert to byte offsets" {
@@ -251,7 +253,7 @@ test "a real Yomitan dictionary installs and deinflects (opt-in)" {
     defer alloc.free(root);
 
     const started = std.Io.Clock.awake.now(io);
-    const inst = try dictionaries.Install.begin(alloc, io, zip, root);
+    const inst = try dictionaries.Install.begin(alloc, io, zip, root, .ja);
     var steps: usize = 0;
     while (inst.phase != .done) : (steps += 1) try inst.step();
     const slot = inst.slot;
@@ -260,11 +262,11 @@ test "a real Yomitan dictionary installs and deinflects (opt-in)" {
     std.debug.print("\ninstalled {s} as {s} in {d} steps, {d} ms\n", .{ zip, @tagName(slot), steps, took.toMilliseconds() });
 
     var lib: dictionaries.Library = .{ .alloc = alloc, .io = io };
-    lib.reopen(root, .rank);
-    defer lib.closeSlot(.terms);
+    lib.reopen(root, .ja, .rank);
+    defer lib.closeSlot(.ja, .terms);
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
-    try lib.writeLookup(alloc, "食べなかったです", 0, &out.writer);
+    try lib.writeLookup(alloc, .ja, "食べなかったです", 0, &out.writer);
     const parsed = try std.json.parseFromSlice(LookupResult, alloc, out.written(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
     defer parsed.deinit();
     std.debug.print("top hit: {s} ({s}) -- {s}\n", .{ parsed.value.groups[0].term, parsed.value.groups[0].reason orelse "-", parsed.value.groups[0].senses[0].text });
@@ -504,10 +506,10 @@ test "study records lookups by headword and reason, and scans a bubble's words" 
     try std.testing.expect(std.mem.startsWith(u8, out.written(), "{\"events\":1,\"items\":2,"));
 
     var lib: dictionaries.Library = .{ .alloc = alloc, .io = io };
-    lib.terms = try @import("gw_yomi").dict.openMemory(alloc, &.{
+    lib.sets.getPtr(.ja).terms = try @import("gw_yomi").dict.openMemory(alloc, &.{
         \\[["猫","ねこ","","n",0,["cat"],1,""],["食べる","たべる","","v1",0,["to eat"],2,""]]
     }, &.{}, null);
-    defer lib.terms.?.deinit();
+    defer lib.sets.getPtr(.ja).terms.?.deinit();
     out.clearRetainingCapacity();
     try learner.writeScan(alloc, &lib, "「猫が食べた」", &out.writer);
     const Scan = struct { tokens: []const struct { start: usize, length: usize, key: []const u8, status: []const u8 } };
@@ -556,6 +558,7 @@ test "card fields render as gw-read renders them" {
 
     const Fields = struct {
         audio_url: []const u8,
+        audio_lookup: bool,
         fields: []const struct { field: []const u8, source: []const u8, value: []const u8, preview: []const u8 },
     };
     const parsed = try std.json.parseFromSlice(Fields, alloc, out.written(), .{});
@@ -672,6 +675,7 @@ test "an epub opens with its title, spine and TOC, and serves its files" {
         book: i32,
         title: []const u8,
         direction: []const u8,
+        detected: ?[]const u8,
         spine: []const struct { path: []const u8, linear: bool },
         toc: []const struct { title: []const u8, spine: i64 },
     };
@@ -680,6 +684,7 @@ test "an epub opens with its title, spine and TOC, and serves its files" {
     try std.testing.expectEqual(7, info.value.book);
     try std.testing.expectEqualStrings("吾輩は猫である（抄）", info.value.title);
     try std.testing.expectEqualStrings("rtl", info.value.direction);
+    try std.testing.expectEqualStrings("ja", info.value.detected.?);
     try std.testing.expectEqual(2, info.value.spine.len);
     try std.testing.expectEqualStrings("OEBPS/Text/ch01.xhtml", info.value.spine[0].path);
     try std.testing.expectEqual(2, info.value.toc.len);
@@ -736,7 +741,7 @@ test "a card selection's AI definition comes back and is then answered from the 
     out.clearRetainingCapacity();
     try helper.writeFinish(alloc, .{ .mode = .define, .provider = "anthropic", .status = 200, .body = good, .key = prepared.value.key }, &out.writer);
     try std.testing.expectEqualStrings(
-        \\{"definition":{"reading":"なのうれた","meaning":"well-known","form":"名の売れる"}}
+        \\{"definition":{"reading":"なのうれた","meaning":"well-known","form":"名の売れる","grammar":""}}
     , out.written());
 
     out.clearRetainingCapacity();
@@ -745,4 +750,127 @@ test "a card selection's AI definition comes back and is then answered from the 
     defer cached.deinit();
     try std.testing.expect(cached.value.cached);
     try std.testing.expectEqualStrings("well-known", cached.value.definition.meaning);
+}
+
+// ---- German, French, Spanish ------------------------------------------------
+
+fn installZipAs(alloc: std.mem.Allocator, io: std.Io, scratch: *const Scratch, name: []const u8, bytes: []const u8, root: []const u8, language: dictionaries.Language) !void {
+    try scratch.tmp.dir.writeFile(io, .{ .sub_path = name, .data = bytes });
+    const zip = try scratch.join(alloc, name);
+    defer alloc.free(zip);
+    const inst = try dictionaries.Install.begin(alloc, io, zip, root, language);
+    defer inst.deinit();
+    var steps: usize = 0;
+    while (inst.phase != .done) : (steps += 1) {
+        try inst.step();
+        try std.testing.expect(steps < 100);
+    }
+}
+
+test "a German dictionary installs beside Japanese's and looks up from the tapped word's start" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var scratch: Scratch = .{ .tmp = undefined };
+    try scratch.init();
+    defer scratch.tmp.cleanup();
+    const root = try scratch.join(alloc, "dictionaries");
+    defer alloc.free(root);
+
+    try installZipAs(alloc, io, &scratch, "mini-dict.zip", mini_dict_zip, root, .ja);
+    try installZipAs(alloc, io, &scratch, "mini-de.zip", mini_de_zip, root, .de);
+    var root_dir = try std.Io.Dir.cwd().openDir(io, root, .{});
+    defer root_dir.close(io);
+    try root_dir.access(io, "terms/index.sqlite3", .{});
+    try root_dir.access(io, "de/terms/index.sqlite3", .{});
+
+    var lib: dictionaries.Library = .{ .alloc = alloc, .io = io };
+    defer lib.closeAll();
+    lib.reopen(root, .ja, .rank);
+    lib.reopen(root, .de, .rank);
+
+    // Codepoint 5 is the "g" of "fängt": the lookup starts at the "f"
+    // (codepoint 3), and the prefix at the end of the clause is found.
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try lib.writeLookup(alloc, .de, "Er fängt morgen an.", 5, &out.writer);
+    const parsed = try std.json.parseFromSlice(LookupResult, alloc, out.written(), .{});
+    defer parsed.deinit();
+    try std.testing.expectEqual(3, parsed.value.start);
+    try std.testing.expectEqualStrings("anfangen", parsed.value.groups[0].term);
+    try std.testing.expectEqual("fängt morgen an".len - 1, parsed.value.groups[0].length);
+    try std.testing.expectEqualStrings("fangen", parsed.value.groups[1].term);
+    try std.testing.expectEqualStrings("fangen (class 7 strong, past tense fing)", parsed.value.groups[1].headline);
+
+    // Each language only searches its own.
+    out.clearRetainingCapacity();
+    try lib.writeLookup(alloc, .ja, "Häuser", 0, &out.writer);
+    try std.testing.expectEqualStrings("{\"found\":false}", out.written());
+    out.clearRetainingCapacity();
+    try lib.writeLookup(alloc, .fr, "Häuser", 0, &out.writer);
+    try std.testing.expectEqualStrings("{\"found\":false,\"no_dictionary\":true}", out.written());
+
+    out.clearRetainingCapacity();
+    try lib.writeStatus(.de, &out.writer);
+    try std.testing.expectEqualStrings(
+        \\{"language":"de","terms":{"installed":true,"title":"Mini German"},"frequency":{"installed":false,"title":""},"order":"rank"}
+    , out.written());
+}
+
+test "a dictionary for another language is refused" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var scratch: Scratch = .{ .tmp = undefined };
+    try scratch.init();
+    defer scratch.tmp.cleanup();
+    const root = try scratch.join(alloc, "dictionaries");
+    defer alloc.free(root);
+    try std.testing.expectError(error.DictionaryIsForAnotherLanguage, installZipAs(alloc, io, &scratch, "mini-de.zip", mini_de_zip, root, .fr));
+}
+
+test "German paragraphs split by German rules" {
+    const alloc = std.testing.allocator;
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try ebook.writeSentences(alloc, .{ .blocks = &.{"Er kam am 3. Mai. Dann ging er."}, .language = "de" }, &out.writer);
+    try std.testing.expectEqualStrings(
+        \\{"sentences":[{"block":0,"start":0,"end":17},{"block":0,"start":18,"end":31}]}
+    , out.written());
+}
+
+test "a Wiktionary audio answer gives the word's recording" {
+    const alloc = std.testing.allocator;
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try cards.writeAudioPick(alloc, .{
+        .language = "de",
+        .term = "Haus",
+        .body =
+        \\{"query":{"pages":[{"title":"Haus","images":[{"title":"File:De-Haus.ogg"},{"title":"File:Haus.jpg"}]}]}}
+        ,
+    }, &out.writer);
+    try std.testing.expectEqualStrings(
+        \\{"url":"https://upload.wikimedia.org/wikipedia/commons/7/7e/De-Haus.ogg"}
+    , out.written());
+
+    var card: std.Io.Writer.Allocating = .init(alloc);
+    defer card.deinit();
+    try cards.writeFields(alloc, .{
+        .term = "Haus",
+        .sentence = "Das Haus.",
+        .audio_template = "wiktionary",
+        .grammar = "Haus n",
+        .fields = &.{ .{ .field = "Reading", .source = "grammar" }, .{ .field = "Term Audio", .source = "audio" } },
+    }, &card.writer);
+    try std.testing.expect(std.mem.indexOf(u8, card.written(), "\"audio_lookup\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, card.written(), "\"value\":\"Haus n\"") != null);
+}
+
+test "an AI question about a German sentence names German" {
+    const alloc = std.testing.allocator;
+    var helper: assistant.Assistant = .{ .alloc = alloc, .io = std.testing.io };
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try helper.writePrepare(alloc, .{ .provider = "anthropic", .api_key = "sk-test", .dialog = "Er fängt an.", .medium = "novel", .language = "de" }, &out.writer);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "read a German novel") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "CEFR B1) German learner") != null);
 }

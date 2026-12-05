@@ -13,17 +13,45 @@ import org.json.JSONObject
  * [Prefs.learnDir]. Point Syncthing at that folder and the laptop's
  * `learn_dir`, and both readers share one history.
  *
+ * One log is open at a time: the one for [Prefs.profile]'s language, in
+ * its own folder ([Prefs.learnDirFor]), so each language has its own
+ * history. Opening a book in another language reopens it ([reopen]).
+ *
  * Everything here does file work: call it off the main thread.
  */
 object Learner {
-    /** Opens the log [prefs] names, or closes it when learning is off. Null, or why it couldn't open. */
+    /** The language whose log is open, or null with none open. */
+    @Volatile
+    private var open: Language? = null
+
+    /**
+     * Opens the log of [prefs]'s current profile language, or closes it
+     * when learning is off. Null, or why it couldn't open.
+     */
     fun reopen(prefs: Prefs): String? {
         if (!prefs.learnEnabled) {
             NativeCore.closeStudy()
+            open = null
             return null
         }
-        return runCatching { NativeCore.openStudy(prefs.learnDir, prefs.learnDevice, prefs.learnLevel); null }
-            .getOrElse { it.message ?: it.javaClass.simpleName }
+        val language = prefs.profile
+        return runCatching {
+            NativeCore.openStudy(prefs.learnDirFor(language), prefs.learnDevice, prefs.learnLevel, language)
+            open = language
+            null
+        }.getOrElse {
+            open = null
+            it.message ?: it.javaClass.simpleName
+        }
+    }
+
+    /**
+     * Makes [language] the profile and opens its log, unless it's the one
+     * open already. For a book being opened; call off the main thread.
+     */
+    fun enter(prefs: Prefs, language: Language) {
+        prefs.profile = language
+        if (open != language || !prefs.learnEnabled) reopen(prefs)
     }
 
     /** Best effort: losing one event is no reason to interrupt reading. */

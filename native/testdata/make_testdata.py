@@ -9,6 +9,8 @@
   diagnostics screen opens it on the device; the host tests use it too.
 - mini-dict.zip: a tiny Yomitan term dictionary (食べる and friends).
 - mini-freq.zip: a tiny Yomitan frequency list for it.
+- mini-de.zip: a tiny German dictionary shaped like the Wiktionary ones
+  (wty): a lemma with a grammar line, and form rows pointing at lemmas.
 
 Run it from this directory. The outputs are committed, so this only
 needs re-running if a fixture should change. Stdlib only.
@@ -80,6 +82,19 @@ TAGS = [
     ["n", "partOfSpeech", 0, "noun", 0],
 ]
 
+DE_TERMS = [
+    ["fangen", "", "v strong", "v", 0, [{"type": "structured-content", "content": [
+        {"tag": "div", "content": [{"tag": "div", "data": {"content": "preamble"}, "content": [
+            {"tag": "details", "data": {"content": "details-entry-Grammar"}, "content": [
+                {"tag": "summary", "data": {"content": "summary-entry"}, "content": "Grammar"},
+                {"tag": "div", "data": {"content": "Grammar-content"}, "content": "fangen (class 7 strong, past tense fing)"}]}]}]},
+        {"tag": "ol", "data": {"content": "glosses"}, "content": [{"tag": "li", "content": "to catch"}]}]}], 0, ""],
+    ["anfangen", "", "v strong", "v", 0, ["to begin"], 0, ""],
+    ["fängt", "", "non-lemma", "v", 0, [["fangen", ["third-person singular present"]]], 0, ""],
+    ["Haus", "", "n neut", "n", 0, ["house"], 0, ""],
+    ["Häuser", "", "non-lemma", "n", 0, [["Haus", ["plural"]]], 0, ""],
+]
+
 FREQS = [
     ["食べる", "freq", 500],
     ["今日", "freq", 120],
@@ -96,6 +111,10 @@ def main():
         ("index.json", json.dumps({"title": "Mini Dictionary", "format": 3, "revision": "1"})),
         ("term_bank_1.json", json.dumps(TERMS, ensure_ascii=False)),
         ("tag_bank_1.json", json.dumps(TAGS, ensure_ascii=False)),
+    ])
+    write_zip("mini-de.zip", [
+        ("index.json", json.dumps({"title": "Mini German", "format": 3, "revision": "1", "sourceLanguage": "de", "targetLanguage": "en"})),
+        ("term_bank_1.json", json.dumps(DE_TERMS, ensure_ascii=False)),
     ])
     write_zip("mini-freq.zip", [
         ("index.json", json.dumps({"title": "Mini Frequency", "format": 3, "revision": "1"})),

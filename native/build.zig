@@ -105,6 +105,7 @@ const test_fixtures = [_]Fixture{
     probe_fixture,
     .{ .name = "mini_dict_zip", .path = "testdata/mini-dict.zip" },
     .{ .name = "mini_freq_zip", .path = "testdata/mini-freq.zip" },
+    .{ .name = "mini_de_zip", .path = "testdata/mini-de.zip" },
     .{ .name = "mini_epub", .path = "testdata/mini.epub" },
 };
 

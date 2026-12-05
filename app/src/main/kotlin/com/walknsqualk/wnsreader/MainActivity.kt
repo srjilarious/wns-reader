@@ -26,12 +26,14 @@ import kotlinx.coroutines.launch
 
 /** The app's screens, kept as a back stack. */
 sealed interface Screen {
-    data class Library(val dir: String) : Screen
+    /** A folder, or with no [dir] the top of the library: the books folders, or the one folder's books. */
+    data class Library(val dir: String?) : Screen
     data class Reader(val path: String) : Screen
     data class Ebook(val path: String) : Screen
     data object Dictionaries : Screen
     data object Settings : Screen
     data object Diagnostics : Screen
+    data object Folders : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -42,15 +44,17 @@ class MainActivity : ComponentActivity() {
         CrashLog.install()
         prefs = Prefs(this)
 
-        // Open the installed dictionaries once, up front; the reader looks
-        // words up through whatever is open.
+        // Open the installed dictionaries once, up front, every language's;
+        // the reader looks words up through whatever is open.
         val dictionaryRoot = Paths.installedDictionaries(this).absolutePath
         val answerCache = Paths.answerCache(this).absolutePath
         val appDatabase = Paths.appDatabase(this).absolutePath
         lifecycleScope.launch(Dispatchers.IO) {
             // First: it's quick, and the reader asks it for bookmarks.
             runCatching { NativeCore.openDatabase(appDatabase) }
-            runCatching { NativeCore.openDictionaries(dictionaryRoot, prefs.frequencyOrder) }
+            Language.entries.forEach { language ->
+                runCatching { NativeCore.openDictionaries(dictionaryRoot, language, prefs.frequencyOrder(language)) }
+            }
             runCatching { NativeCore.openAnswerCache(answerCache) }
             Learner.reopen(prefs)
         }
@@ -78,7 +82,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun App(prefs: Prefs, onRequestAllFiles: () -> Unit) {
-    val stack = remember { mutableStateListOf<Screen>(Screen.Library(Paths.books.absolutePath)) }
+    val stack = remember { mutableStateListOf<Screen>(Screen.Library(null)) }
     fun push(screen: Screen) = stack.add(screen)
     fun pop() = stack.removeAt(stack.lastIndex)
 
@@ -96,12 +100,14 @@ private fun App(prefs: Prefs, onRequestAllFiles: () -> Unit) {
             onUp = { pop() },
             onDictionaries = { push(Screen.Dictionaries) },
             onSettings = { push(Screen.Settings) },
+            onFolders = { push(Screen.Folders) },
         )
         is Screen.Reader -> ReaderScreen(path = screen.path, prefs = prefs, onBack = { pop() })
         is Screen.Ebook -> EbookScreen(path = screen.path, prefs = prefs, onBack = { pop() })
         Screen.Dictionaries -> DictionariesScreen(prefs = prefs, onBack = { pop() })
         Screen.Settings -> SettingsScreen(prefs = prefs, onBack = { pop() }, onDiagnostics = { push(Screen.Diagnostics) })
         Screen.Diagnostics -> DiagnosticsScreen(onBack = { pop() })
+        Screen.Folders -> FoldersScreen(prefs = prefs, onBack = { pop() })
     }
 }
 

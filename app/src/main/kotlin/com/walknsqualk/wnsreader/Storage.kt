@@ -27,13 +27,16 @@ import javax.crypto.spec.GCMParameterSpec
 object Paths {
     private val shared: File get() = Environment.getExternalStorageDirectory()
 
-    /** The books folder: /sdcard/Manga. */
+    /** The first books folder: /sdcard/Manga. More can be added ([Prefs.roots]). */
     val books: File get() = File(shared, "Manga")
 
     /** Where Yomitan dictionary zips are put to be installed. */
     val dictionaryDownloads: File get() = File(shared, "wns-reader/dictionaries")
 
-    /** Installed dictionaries (`terms/`, `frequency/`). */
+    /**
+     * Installed dictionaries: Japanese's `terms/` and `frequency/`, and a
+     * folder of the same for each other language (`de/terms/`, ...).
+     */
     fun installedDictionaries(context: Context): File = File(context.filesDir, "dictionaries")
 
     /** gw-yomi's AI answer cache. */
@@ -44,7 +47,8 @@ object Paths {
 
     /**
      * The study-mode learner log's default folder, in shared storage so
-     * Syncthing can share it with gw-read's `learn_dir`.
+     * Syncthing can share it with gw-read's `learn_dir`. Japanese's log is
+     * in it; each other language's is in a subfolder ([Prefs.learnDirFor]).
      */
     val learnLog: File get() = File(shared, "wns-reader/learn")
 
@@ -66,6 +70,15 @@ data class AiProvider(val id: String, val label: String, val model: String, val 
 /** A note field and what fills it (gw-read's `anki_fields`). */
 data class FieldMap(val field: String, val source: String)
 
+/** What a language's settings profile starts from (native/src/cards.zig `writeDefaults`). */
+data class LanguageDefaults(
+    val fields: List<FieldMap>,
+    val audioUrl: String,
+    val style: String,
+    /** The levels it offers, as (id, label): JLPT for Japanese, CEFR for the others. */
+    val levels: List<Pair<String, String>>,
+)
+
 /**
  * gw-read's defaults for everything on the settings screen, from the Zig
  * core (native/src/cards.zig `writeDefaults`), so they're defined once.
@@ -85,6 +98,23 @@ class Defaults(json: JSONObject) {
     val imageQuality: Int = anki.getInt("image_quality")
 
     val aiStyle: String = ai.getString("style")
+
+    val languages: Map<Language, LanguageDefaults> = json.getJSONArray("languages").let { a ->
+        (0 until a.length()).mapNotNull { i ->
+            val l = a.getJSONObject(i)
+            val language = Language.fromCode(l.getString("code")) ?: return@mapNotNull null
+            val levels = l.getJSONArray("levels")
+            language to LanguageDefaults(
+                fields = fieldMaps(l.getJSONArray("fields")),
+                audioUrl = l.getString("audio_url"),
+                style = l.getString("style"),
+                levels = (0 until levels.length()).map { j -> levels.getJSONObject(j).let { it.getString("id") to it.getString("label") } },
+            )
+        }.toMap()
+    }
+
+    fun forLanguage(language: Language): LanguageDefaults =
+        languages[language] ?: LanguageDefaults(fields, audioUrl, aiStyle, listOf("none" to "None"))
     val providers: List<AiProvider> = ai.getJSONArray("providers").let { a ->
         (0 until a.length()).map { i ->
             val p = a.getJSONObject(i)
@@ -107,11 +137,37 @@ class Defaults(json: JSONObject) {
  * Settings and reading positions, in SharedPreferences. Anything unset
  * reads as gw-read's default. API keys are kept apart, encrypted
  * ([SecretStore]).
+ *
+ * **Language profiles.** The Anki deck, note type, fields, tags and audio
+ * source, the AI instructions, the study level and the frequency order are
+ * kept per language. The properties for them read and write the profile of
+ * [profile]: the book being read sets it to the book's language, and the
+ * settings screen to the language being edited. Japanese's settings keep
+ * the keys they always had; another language's are prefixed with its code
+ * ("de:anki_deck").
  */
 class Prefs(context: Context) {
     private val prefs = context.getSharedPreferences("wns-reader", Context.MODE_PRIVATE)
     private val secrets = SecretStore(context)
     val defaults: Defaults by lazy { Defaults(NativeCore.defaultSettings()) }
+
+    /** The language whose profile the per-language properties use. */
+    @Volatile
+    var profile: Language = Language.JA
+
+    private fun key(name: String, language: Language = profile) = if (language == Language.JA) name else "${language.code}:$name"
+
+    private val profileDefaults: LanguageDefaults get() = defaults.forLanguage(profile)
+
+    // ---- library ----
+
+    /** The books folders, each with its language (null for Auto). /sdcard/Manga on Auto to start with. */
+    var roots: List<LibraryRoot>
+        get() = prefs.getString("roots", null)
+            ?.let { runCatching { LibraryRoot.listFrom(JSONArray(it)) }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf(LibraryRoot(Paths.books.absolutePath, null))
+        set(value) = putString("roots", LibraryRoot.listJson(value).toString())
 
     private fun string(key: String, default: String) = prefs.getString(key, null) ?: default
     private fun putString(key: String, value: String) = prefs.edit().putString(key, value).apply()
@@ -148,15 +204,36 @@ class Prefs(context: Context) {
         get() = int("ebook_text_zoom", 100)
         set(value) = putInt("ebook_text_zoom", value)
 
+    /**
+     * An ebook's side margin, in CSS pixels, kept per book. The page-turn
+     * strips beside the page already keep text off the screen's edges, so
+     * on a phone this can go down to nothing. A book never adjusted starts
+     * from the margin last set on any book.
+     */
+    fun ebookMargin(bookPath: String): Int = int("epub_margin:$bookPath", int("ebook_margin", 28))
+
+    fun setEbookMargin(bookPath: String, value: Int) {
+        putInt("epub_margin:$bookPath", value)
+        putInt("ebook_margin", value)
+    }
+
+    /**
+     * The bubble panel's text size, in percent. In an ebook it's applied
+     * on top of the book's text size, so the two stay in proportion.
+     */
+    var panelTextScale: Int
+        get() = int("panel_text_scale", 100)
+        set(value) = putInt("panel_text_scale", value)
+
     /** "auto" (the book's own writing mode), "vertical" or "horizontal", per book. */
     fun ebookLayout(bookPath: String): String = string("epub_layout:$bookPath", "auto")
 
     fun setEbookLayout(bookPath: String, layout: String) = putString("epub_layout:$bookPath", layout)
 
-    /** "rank" (lower is more common) or "count" -- see gw-yomi's `FrequencyOrder`. */
-    var frequencyOrder: String
-        get() = string("frequency_order", "rank")
-        set(value) = putString("frequency_order", value)
+    /** [language]'s frequency list order: "rank" (lower is more common) or "count" -- see gw-yomi's `FrequencyOrder`. */
+    fun frequencyOrder(language: Language): String = string(key("frequency_order", language), "rank")
+
+    fun setFrequencyOrder(language: Language, value: String) = putString(key("frequency_order", language), value)
 
     var showBubbleBoxes: Boolean
         get() = bool("show_boxes", true)
@@ -191,9 +268,13 @@ class Prefs(context: Context) {
 
     fun setAiKey(provider: String, value: String) = secrets.put("ai_key:$provider", value)
 
+    /** Per language: the instructions (reading level and style). */
     var aiStyle: String
-        get() = string("ai_style", defaults.aiStyle)
-        set(value) = putString("ai_style", value)
+        get() = string(key("ai_style"), profileDefaults.style)
+        set(value) = putString(key("ai_style"), value)
+
+    /** The instructions [profile] starts from. */
+    val defaultAiStyle: String get() = profileDefaults.style
 
     var aiIncludeNeighbors: Boolean
         get() = bool("ai_neighbors", true)
@@ -218,15 +299,29 @@ class Prefs(context: Context) {
         get() = string("learn_dir", Paths.learnLog.absolutePath)
         set(value) = putString("learn_dir", value.ifBlank { Paths.learnLog.absolutePath })
 
+    /**
+     * [language]'s log folder: [learnDir] itself for Japanese, where
+     * gw-read's `learn_dir` reads it, and a subfolder named for the
+     * language for the others, so each language keeps its own history.
+     */
+    fun learnDirFor(language: Language): String =
+        if (language == Language.JA) learnDir else File(learnDir, language.code).absolutePath
+
     /** Names this device's `events-<device>.jsonl`. Defaults to the model ("DC-1"). */
     var learnDevice: String
         get() = string("learn_device", Build.MODEL.ifBlank { "android" })
         set(value) = putString("learn_device", value.ifBlank { Build.MODEL.ifBlank { "android" } })
 
-    /** "none", "n5" .. "n1": words at least this common count as known until the log says otherwise. */
+    /**
+     * Per language: "none", "n5" .. "n1" (JLPT) or "a1" .. "c2" (CEFR).
+     * Words at least this common count as known until the log says otherwise.
+     */
     var learnLevel: String
-        get() = string("learn_level", "none")
-        set(value) = putString("learn_level", value)
+        get() = string(key("learn_level"), "none")
+        set(value) = putString(key("learn_level"), value)
+
+    /** The levels [profile] offers, as (id, label). */
+    val learnLevels: List<Pair<String, String>> get() = profileDefaults.levels
 
     /** Books open in study mode: new words underlined, and the AI quizzes before it translates. */
     var studyMode: Boolean
@@ -235,29 +330,35 @@ class Prefs(context: Context) {
 
     // ---- Anki (gw-read's anki_*) ----
 
+    // Per language, so each one can have its own deck and mapping.
+
     var ankiDeck: String
-        get() = string("anki_deck", defaults.deck)
-        set(value) = putString("anki_deck", value)
+        get() = string(key("anki_deck"), defaults.deck)
+        set(value) = putString(key("anki_deck"), value)
 
     var ankiModel: String
-        get() = string("anki_model", defaults.model)
-        set(value) = putString("anki_model", value)
+        get() = string(key("anki_model"), defaults.model)
+        set(value) = putString(key("anki_model"), value)
 
     var ankiFields: List<FieldMap>
-        get() = prefs.getString("anki_fields", null)?.let { Defaults.fieldMaps(JSONArray(it)) } ?: defaults.fields
-        set(value) = putString("anki_fields", Defaults.fieldMapsJson(value).toString())
+        get() = prefs.getString(key("anki_fields"), null)?.let { Defaults.fieldMaps(JSONArray(it)) } ?: profileDefaults.fields
+        set(value) = putString(key("anki_fields"), Defaults.fieldMapsJson(value).toString())
+
+    /** The mapping [profile] starts from. */
+    val defaultAnkiFields: List<FieldMap> get() = profileDefaults.fields
 
     var ankiTags: String
-        get() = string("anki_tags", "wns-reader")
-        set(value) = putString("anki_tags", value)
+        get() = string(key("anki_tags"), if (profile == Language.JA) "wns-reader" else "wns-reader ${profile.code}")
+        set(value) = putString(key("anki_tags"), value)
 
     var ankiAllowDuplicates: Boolean
         get() = bool("anki_allow_duplicates", false)
         set(value) = putBool("anki_allow_duplicates", value)
 
+    /** Per language: a URL template, "wiktionary", or empty for none. */
     var ankiAudioUrl: String
-        get() = string("anki_audio_url", defaults.audioUrl)
-        set(value) = putString("anki_audio_url", value)
+        get() = string(key("anki_audio_url"), profileDefaults.audioUrl)
+        set(value) = putString(key("anki_audio_url"), value)
 
     var ankiImageMaxWidth: Int
         get() = int("anki_image_max_width", defaults.imageMaxWidth)

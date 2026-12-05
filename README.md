@@ -45,14 +45,30 @@ giving the most trouble.
 which shows the book's own pages (vertical text and furigana included)
 in a WebView, a page per screen. Tap near the left or right edge or
 swipe to turn the page, in the book's direction; tap the top strip for
-the bar (contents, bookmarks, text size, and a vertical/horizontal
-override for books whose styling Chrome doesn't follow). Tapping text
-selects the sentence it's in and opens the same panel as a bubble, with
-the tapped word looked up: the sentence stands in for a bubble in the
+the bar (contents, bookmarks, text size, the side margin, and a
+vertical/horizontal override for books whose styling Chrome doesn't
+follow). Tapping text selects the sentence it's in and opens the same
+panel as a bubble, with the tapped word looked up; pressing and holding,
+then dragging, looks up exactly the span chosen instead (part of a long
+German compound, say), on the page or in the panel's own text. The
+panel's A−/A+ size its text, which in an ebook also follows the book's
+text size: the sentence stands in for a bubble in the
 AI translation, the quiz, follow-up questions, bookmarks and the
 learner log, and study mode underlines new words across the page. The
 AI is told it's reading a novel, not OCR. Cards from an ebook have no
 picture.
+
+**German, French and Spanish**: EPUBs in these languages get the same
+panel, with a tap looking up the whole word it lands on (and the
+Wiktionary dictionaries' forms and grammar lines: Häuser shows Haus,
+"fängt ... an" shows anfangen), AI translation, quiz and follow-up
+questions that name the book's language, and cards. Each language has
+its own dictionaries, learner log and settings profile (Anki deck, note
+type and field mapping, word audio, AI instructions, level). A book's
+language comes from its books folder: each folder in Library › Folders
+is set to a language or to Auto, which goes by the language of the
+book's text, then its `dc:language`, and reads a manga as Japanese. The
+ebook's top line says which language it's being read in.
 
 The reading core is [gw-yomi](../gw-yomi), extracted from glyphwire's
 gw-read; this repo is the Android UI and the JNI layer over it.
@@ -61,11 +77,11 @@ gw-read; this repo is the Android UI and the JNI layer over it.
 
 | What | Where |
 |---|---|
-| Books | `/sdcard/Manga/`, nested however you like. A folder of page images is a book; put its `.mokuro` beside it (`Vol1/` and `Vol1.mokuro`, mokuro's own layout). A `.cbz` can carry its `.mokuro` inside or beside it. EPUBs go in the same tree. |
-| Dictionary zips | `/sdcard/wns-reader/dictionaries/`. Yomitan format, as downloaded: a term dictionary such as [Jitendex](https://jitendex.org) and optionally a frequency list such as JPDB's. Install each from Library › Dictionaries. |
-| Installed dictionaries | App storage. Installing unpacks the zip, indexes it into SQLite and keeps only the index; the zip can be deleted afterwards. |
+| Books | `/sdcard/Manga/` to start with, and any other folders added in Library › Folders, each with its language (or Auto); nested however you like. A folder of page images is a book; put its `.mokuro` beside it (`Vol1/` and `Vol1.mokuro`, mokuro's own layout). A `.cbz` can carry its `.mokuro` inside or beside it. EPUBs go in the same tree. |
+| Dictionary zips | `/sdcard/wns-reader/dictionaries/`. Yomitan format, as downloaded: for Japanese a term dictionary such as [Jitendex](https://jitendex.org) and optionally a frequency list such as JPDB's; for German, French and Spanish the [Wiktionary ones](https://yomidevs.github.io/wiktionary-to-yomitan/download/) (`wty-de-en.zip`, `wty-fr-en.zip`, `wty-es-en.zip`). Install each from Library › Dictionaries, on its language's tab. |
+| Installed dictionaries | App storage: Japanese's in `dictionaries/`, each other language's in `dictionaries/<code>/`. Installing unpacks the zip, indexes it into SQLite and keeps only the index; the zip can be deleted afterwards. |
 | Bookmarks | App storage, `wns-reader.sqlite3`. |
-| Learner log | `/sdcard/wns-reader/learn/events-<device>.jsonl`, one file per device, the same format as gw-read's `learn_dir`. Sync the folder with Syncthing and the tablet and laptop share one history. |
+| Learner log | `/sdcard/wns-reader/learn/events-<device>.jsonl`, one file per device, the same format as gw-read's `learn_dir`. Sync the folder with Syncthing and the tablet and laptop share one history. German, French and Spanish each keep theirs in a subfolder (`learn/de/`, ...). |
 | Follow-up conversations | In the AI answer cache, beside the translation they follow. |
 | Crash log | `/sdcard/wns-reader/last-crash.txt`: the stack trace of the last uncaught exception. A panic in the Zig core only shows in `adb logcat -s wnscore`. |
 
@@ -74,19 +90,25 @@ folders by path.
 
 ## Settings
 
-Everything gw-read reads from `read.conf.lua` is on Library › Settings:
+Everything gw-read reads from `read.conf.lua` is on Library › Settings.
+The AI instructions, the study level and the Anki settings are kept per
+language; the language picker above them chooses which one's are shown:
 
 - **AI**: provider, model and endpoint (blank means gw-read's default for
   the provider), API key (encrypted with an Android Keystore key), the
   instructions, whether to include the neighbouring bubbles and the book's
   name and page, and the answer cache.
 - **Study**: whether to keep the learner log, its folder and this
-  device's name, the starting JLPT level (gw-read's `learn_level`), and
-  whether books open in study mode.
+  device's name, the starting level (JLPT for Japanese, gw-read's
+  `learn_level`; CEFR for the others), and whether books open in study
+  mode.
 - **Anki**: deck, note type and which piece of the card fills each field
   (gw-read's `anki_fields`; the defaults match jidoujisho's
-  `jidoujisho Kinomoto`), tags, duplicates, the word-audio URL, and the
-  picture's size and quality. With AnkiDroid installed and access allowed,
+  `jidoujisho Kinomoto`; for German, French and Spanish the dictionary's
+  grammar line fills Reading and there's no Furigana), tags, duplicates,
+  the word audio (JapanesePod101 for Japanese; "wiktionary" for the
+  others, which takes the word's recording from Wiktionary or Lingua
+  Libre), and the picture's size and quality. With AnkiDroid installed and access allowed,
   decks, note types and fields come from AnkiDroid, and a missing note
   type can be created from there.
 

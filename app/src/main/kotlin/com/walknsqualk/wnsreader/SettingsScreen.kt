@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,9 +66,16 @@ private data class AnkiState(
 /**
  * Everything gw-read takes from `read.conf.lua`, as a screen. Changes
  * save as they're made.
+ *
+ * The AI instructions, the study level and everything about Anki cards
+ * are kept per language ([Prefs.profile]): the language picked at the top
+ * is the one they show and change, and its learner log is the one "Show
+ * what's giving trouble" reads.
  */
 @Composable
 fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onDiagnostics: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var profile by remember { mutableStateOf(prefs.profile) }
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader("Settings", onBack)
         Column(
@@ -78,11 +86,24 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onDiagnostics: () -> Unit) 
         ) {
             ReadingSettings(prefs)
             HorizontalDivider(color = Color.Black)
-            AiSettings(prefs)
-            HorizontalDivider(color = Color.Black)
-            StudySettings(prefs)
-            HorizontalDivider(color = Color.Black)
-            AnkiSettings(prefs)
+            Choice(
+                label = "Language: the AI instructions, study level, learner log and Anki settings below are this language's",
+                options = Language.entries.map { it to it.label },
+                selected = profile,
+                onSelect = {
+                    profile = it
+                    prefs.profile = it
+                    scope.launch(Dispatchers.IO) { Learner.reopen(prefs) }
+                },
+            )
+            // Keyed on the language, so every field below reads its own.
+            key(profile) {
+                AiSettings(prefs)
+                HorizontalDivider(color = Color.Black)
+                StudySettings(prefs)
+                HorizontalDivider(color = Color.Black)
+                AnkiSettings(prefs)
+            }
             HorizontalDivider(color = Color.Black)
             OutlinedButton(onClick = onDiagnostics) { Text("Diagnostics", fontSize = 18.sp) }
         }
@@ -134,7 +155,7 @@ private fun StudySettings(prefs: Prefs) {
     if (!enabled) return
 
     var dir by remember { mutableStateOf(prefs.learnDir) }
-    Field("Log folder (share it with gw-read's learn_dir via Syncthing)", dir, Paths.learnLog.absolutePath) {
+    Field("Log folder (share it with gw-read's learn_dir via Syncthing; German, French and Spanish logs go in subfolders of it)", dir, Paths.learnLog.absolutePath) {
         dir = it
         prefs.learnDir = it
         reopen()
@@ -147,8 +168,8 @@ private fun StudySettings(prefs: Prefs) {
     }
     var level by remember { mutableStateOf(prefs.learnLevel) }
     Choice(
-        label = "Starting level: words this common count as known (needs a rank frequency list)",
-        options = listOf("none" to "None", "n5" to "N5", "n4" to "N4", "n3" to "N3", "n2" to "N2", "n1" to "N1"),
+        label = "${prefs.profile.label} starting level: words this common count as known (needs a rank frequency list)",
+        options = prefs.learnLevels,
         selected = level,
         onSelect = {
             level = it
@@ -226,13 +247,13 @@ private fun AiSettings(prefs: Prefs) {
     }
 
     var style by remember { mutableStateOf(prefs.aiStyle) }
-    Field("Instructions (reading level and style)", style, placeholder = prefs.defaults.aiStyle, singleLine = false) {
+    Field("${prefs.profile.label} instructions (reading level and style)", style, placeholder = prefs.defaultAiStyle, singleLine = false) {
         style = it
         prefs.aiStyle = it
     }
-    if (style != prefs.defaults.aiStyle) {
+    if (style != prefs.defaultAiStyle) {
         TextButton(onClick = {
-            style = prefs.defaults.aiStyle
+            style = prefs.defaultAiStyle
             prefs.aiStyle = style
         }) { Text("Reset instructions", fontSize = 16.sp) }
     }
@@ -272,7 +293,7 @@ private fun LocalNetworkAccess(endpoint: String) {
 private fun AnkiSettings(prefs: Prefs) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    Section("Anki cards (AnkiDroid)")
+    Section("${prefs.profile.label} Anki cards (AnkiDroid)")
 
     var refresh by remember { mutableIntStateOf(0) }
     var deck by remember { mutableStateOf(prefs.ankiDeck) }
@@ -320,7 +341,7 @@ private fun AnkiSettings(prefs: Prefs) {
             Text("AnkiDroid has no note type \"$noteType\".", modifier = Modifier.weight(1f), fontSize = 18.sp)
             OutlinedButton(onClick = {
                 scope.launch {
-                    val fields = mapping.map { it.field }.ifEmpty { prefs.defaults.fields.map { it.field } }
+                    val fields = mapping.map { it.field }.ifEmpty { prefs.defaultAnkiFields.map { it.field } }
                     val created = withContext(Dispatchers.IO) { runCatching { AnkiDroid(context).createNoteType(noteType.trim(), fields) }.getOrNull() }
                     problem = if (created == null) "AnkiDroid didn't create the note type." else null
                     refresh++
@@ -359,7 +380,7 @@ private fun AnkiSettings(prefs: Prefs) {
         prefs.ankiAllowDuplicates = it
     }
     var audio by remember { mutableStateOf(prefs.ankiAudioUrl) }
-    Field("Word audio URL ({term} and {reading} are filled in; empty for none)", audio, placeholder = "") {
+    Field("Word audio: a URL ({term} and {reading} are filled in), \"wiktionary\" for Wiktionary and Lingua Libre recordings, or empty for none", audio, placeholder = "") {
         audio = it
         prefs.ankiAudioUrl = it.trim()
     }

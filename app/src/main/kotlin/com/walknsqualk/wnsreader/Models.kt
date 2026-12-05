@@ -141,6 +141,8 @@ data class WordGroup(
     val tags: List<Tag>,
     val senses: List<Sense>,
     val spellings: List<Pair<String, String>>,
+    /** A Wiktionary dictionary's grammar line ("Haus n (strong, genitive Hauses, plural Häuser)"), else empty. */
+    val headline: String = "",
 )
 
 /** A lookup's answer. `start` is the codepoint the lookup began at. */
@@ -180,6 +182,7 @@ data class LookupResult(val found: Boolean, val noDictionary: Boolean, val start
                             val sp = spellings.getJSONObject(s)
                             sp.getString("term") to sp.getString("reading")
                         },
+                        headline = g.optString("headline"),
                     )
                 },
             )
@@ -201,13 +204,13 @@ data class DictionaryStatus(val terms: SlotStatus, val frequency: SlotStatus, va
 }
 
 /** Where a dictionary install is: `done` of `total` entries or bank files. */
-data class InstallProgress(val slot: String, val phase: String, val done: Int, val total: Int) {
+data class InstallProgress(val slot: String, val language: String, val phase: String, val done: Int, val total: Int) {
     val finished get() = phase == "done"
 
     companion object {
         fun from(json: JSONObject): InstallProgress {
             json.orThrow()
-            return InstallProgress(json.getString("slot"), json.getString("phase"), json.getInt("done"), json.getInt("total"))
+            return InstallProgress(json.getString("slot"), json.optString("language", "ja"), json.getString("phase"), json.getInt("done"), json.getInt("total"))
         }
     }
 }
@@ -217,7 +220,11 @@ data class EbookPosition(val chapter: Int, val block: Int)
 
 data class EpubTocEntry(val title: String, val path: String, val fragment: String, val depth: Int, val spine: Int)
 
-/** An open EPUB (native/src/ebook.zig `writeInfo`). [spine] holds zip paths. */
+/**
+ * An open EPUB (native/src/ebook.zig `writeInfo`). [spine] holds zip
+ * paths. [language] is its `dc:language` as written; [detected] the
+ * language code its text reads as, or null.
+ */
 data class EpubInfo(
     val id: Int,
     val title: String,
@@ -225,6 +232,8 @@ data class EpubInfo(
     val rtl: Boolean,
     val spine: List<String>,
     val toc: List<EpubTocEntry>,
+    val language: String = "",
+    val detected: String? = null,
 ) {
     companion object {
         fun from(json: JSONObject): EpubInfo {
@@ -241,6 +250,8 @@ data class EpubInfo(
                     val t = toc.getJSONObject(i)
                     EpubTocEntry(t.getString("title"), t.getString("path"), t.optString("fragment"), t.optInt("depth"), t.optInt("spine", -1))
                 },
+                language = json.optString("language"),
+                detected = if (json.isNull("detected")) null else json.optString("detected"),
             )
         }
     }

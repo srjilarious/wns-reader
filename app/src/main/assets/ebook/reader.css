@@ -30,9 +30,12 @@ html.wns body {
   max-height: none !important;
 }
 
+/* --wns-m is the side margin (left and right; the reader's setting),
+   --wns-my the top and bottom one. */
+
 /* Horizontal text: one screen-wide column per page, left to right. */
 html.wns.wns-h body {
-  padding: var(--wns-m) !important;
+  padding: var(--wns-my) var(--wns-m) !important;
   height: var(--wns-h) !important;
   width: auto !important;
   column-width: calc(var(--wns-w) - 2 * var(--wns-m)) !important;
@@ -46,7 +49,7 @@ html.wns.wns-h body {
 html.wns.wns-v body {
   height: var(--wns-h) !important;
   width: auto !important;
-  padding: var(--wns-m) var(--wns-m) var(--wns-m) var(--wns-w) !important;
+  padding: var(--wns-my) var(--wns-m) var(--wns-my) var(--wns-w) !important;
   columns: auto !important;
 }
 
@@ -54,7 +57,7 @@ html.wns img,
 html.wns svg,
 html.wns video {
   max-width: calc(var(--wns-w) - 2 * var(--wns-m)) !important;
-  max-height: calc(var(--wns-h) - 2 * var(--wns-m)) !important;
+  max-height: calc(var(--wns-h) - 2 * var(--wns-my)) !important;
   object-fit: contain;
   break-inside: avoid;
 }
@@ -66,7 +69,7 @@ html.wns video {
 html.wns.wns-v svg[width$="%"],
 html.wns.wns-v svg[height$="%"] {
   width: calc(var(--wns-w) - 2 * var(--wns-m)) !important;
-  height: calc(var(--wns-h) - 2 * var(--wns-m)) !important;
+  height: calc(var(--wns-h) - 2 * var(--wns-my)) !important;
 }
 
 /* reader.js's own layers: the masks over the neighbouring pages and the

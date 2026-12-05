@@ -34,10 +34,10 @@ object NativeCore {
     @JvmStatic private external fun epubResource(book: Int, path: ByteArray): ByteArray?
     @JvmStatic private external fun epubMediaType(book: Int, path: ByteArray): ByteArray
     @JvmStatic private external fun splitSentences(blocks: ByteArray): ByteArray
-    @JvmStatic private external fun openDictionaries(root: ByteArray, order: ByteArray): ByteArray
-    @JvmStatic private external fun dictionaryStatus(): ByteArray
-    @JvmStatic private external fun lookup(text: ByteArray, at: Int): ByteArray
-    @JvmStatic private external fun installBegin(zip: ByteArray, root: ByteArray): ByteArray
+    @JvmStatic private external fun openDictionaries(root: ByteArray, language: ByteArray, order: ByteArray): ByteArray
+    @JvmStatic private external fun dictionaryStatus(language: ByteArray): ByteArray
+    @JvmStatic private external fun lookup(text: ByteArray, at: Int, language: ByteArray): ByteArray
+    @JvmStatic private external fun installBegin(zip: ByteArray, root: ByteArray, language: ByteArray): ByteArray
     @JvmStatic private external fun installStep(): ByteArray
     @JvmStatic private external fun installCancel()
     @JvmStatic private external fun defaults(): ByteArray
@@ -45,6 +45,7 @@ object NativeCore {
     @JvmStatic private external fun aiPrepare(question: ByteArray): ByteArray
     @JvmStatic private external fun aiFinish(reply: ByteArray): ByteArray
     @JvmStatic private external fun cardFields(note: ByteArray): ByteArray
+    @JvmStatic private external fun pickAudio(pick: ByteArray): ByteArray
     @JvmStatic private external fun studyOpen(open: ByteArray): ByteArray
     @JvmStatic private external fun studyClose()
     @JvmStatic private external fun studyRecord(event: ByteArray): ByteArray
@@ -93,19 +94,29 @@ object NativeCore {
 
     fun ebookMediaType(book: Int, path: String): String = epubMediaType(book, path.utf8()).toString(Charsets.UTF_8)
 
-    /** [blocks] (a chapter's paragraphs) split into sentences by gw-yomi. */
-    fun sentences(blocks: List<String>): List<SentenceSpan> =
-        SentenceSpan.listFrom(splitSentences(JSONObject().put("blocks", org.json.JSONArray(blocks)).toString().utf8()).json())
+    /** [blocks] (a chapter's paragraphs) split into sentences by gw-yomi, by [language]'s rules. */
+    fun sentences(blocks: List<String>, language: Language): List<SentenceSpan> {
+        val input = JSONObject().put("blocks", org.json.JSONArray(blocks)).put("language", language.code)
+        return SentenceSpan.listFrom(splitSentences(input.toString().utf8()).json())
+    }
 
-    fun openDictionaries(root: String, order: String): DictionaryStatus =
-        DictionaryStatus.from(openDictionaries(root.utf8(), order.utf8()).json())
+    /** (Re)opens [language]'s installed dictionaries under [root]. */
+    fun openDictionaries(root: String, language: Language, order: String): DictionaryStatus =
+        DictionaryStatus.from(openDictionaries(root.utf8(), language.code.utf8(), order.utf8()).json())
 
-    fun dictionaries(): DictionaryStatus = DictionaryStatus.from(dictionaryStatus().json())
+    fun dictionaries(language: Language): DictionaryStatus = DictionaryStatus.from(dictionaryStatus(language.code.utf8()).json())
 
-    /** Looks up what [text] could start with at codepoint [at]. */
-    fun lookup(text: String, at: Int): LookupResult = LookupResult.from(lookup(text.utf8(), at).json())
+    /**
+     * Looks up what [text] could start with at codepoint [at], in
+     * [language]'s dictionaries. For a language with spaces the lookup
+     * starts at the beginning of the word [at] is in ([LookupResult.start]).
+     */
+    fun lookup(text: String, at: Int, language: Language): LookupResult =
+        LookupResult.from(lookup(text.utf8(), at, language.code.utf8()).json())
 
-    fun beginInstall(zip: String, root: String): InstallProgress = InstallProgress.from(installBegin(zip.utf8(), root.utf8()).json())
+    /** Starts installing [zip] as one of [language]'s dictionaries. */
+    fun beginInstall(zip: String, root: String, language: Language): InstallProgress =
+        InstallProgress.from(installBegin(zip.utf8(), root.utf8(), language.code.utf8()).json())
 
     fun stepInstall(): InstallProgress = InstallProgress.from(installStep().json())
 
@@ -127,9 +138,22 @@ object NativeCore {
     /** See native/src/cards.zig `writeFields`. */
     fun renderCard(note: JSONObject): JSONObject = cardFields(note.toString().utf8()).json().orThrow()
 
-    /** Opens the learner log in [dir] as [device] (native/src/study.zig `writeOpen`). */
-    fun openStudy(dir: String, device: String, level: String): JSONObject =
-        studyOpen(JSONObject().put("dir", dir).put("device", device).put("level", level).toString().utf8()).json().orThrow()
+    /**
+     * The recording of [term] to download, from Wiktionary's answer [body]
+     * to a card's audio lookup, or null when it has none in [language]
+     * (native/src/cards.zig `writeAudioPick`).
+     */
+    fun pickAudio(language: Language, term: String, body: String): String? {
+        val pick = JSONObject().put("language", language.code).put("term", term).put("body", body)
+        val json = pickAudio(pick.toString().utf8()).json().orThrow()
+        return if (json.isNull("url")) null else json.getString("url")
+    }
+
+    /** Opens [language]'s learner log in [dir] as [device] (native/src/study.zig `writeOpen`). */
+    fun openStudy(dir: String, device: String, level: String, language: Language): JSONObject {
+        val open = JSONObject().put("dir", dir).put("device", device).put("level", level).put("language", language.code)
+        return studyOpen(open.toString().utf8()).json().orThrow()
+    }
 
     fun closeStudy() = studyClose()
 

@@ -128,11 +128,13 @@ data class AiQuestion(
     val block: Int? = null,
     /** "manga", or "novel" for an ebook's sentence: see gw-yomi's `ai.Medium`. */
     val medium: String = "manga",
+    /** The book's language: which language the prompts name. */
+    val language: Language = Language.JA,
 )
 
 /** What [AiClient.define] found for a card's selection. [form] is its dictionary form, or empty. */
 sealed interface DefineOutcome {
-    data class Found(val reading: String, val meaning: String, val form: String) : DefineOutcome
+    data class Found(val reading: String, val meaning: String, val form: String, val grammar: String = "") : DefineOutcome
 
     data class Failure(val message: String) : DefineOutcome
 }
@@ -193,7 +195,7 @@ object AiClient {
         val question = baseQuestion(prefs, q, "define", useCache = prefs.aiUseCache)
             .put("question", text)
             .put("level", prefs.learnLevel)
-        fun from(d: JSONObject) = DefineOutcome.Found(d.optString("reading"), d.optString("meaning"), d.optString("form"))
+        fun from(d: JSONObject) = DefineOutcome.Found(d.optString("reading"), d.optString("meaning"), d.optString("form"), d.optString("grammar"))
         return when (val ex = exchange(context, prefs, question, finishExtras(q, "define"))) {
             is Exchange.Failed -> DefineOutcome.Failure(ex.message)
             is Exchange.Cached -> from(ex.prepared.getJSONObject("definition"))
@@ -250,6 +252,7 @@ object AiClient {
             .put("style", prefs.aiStyle)
             .put("dialog", q.dialog)
             .put("medium", q.medium)
+            .put("language", q.language.code)
             .put("use_cache", useCache)
         if (prefs.aiIncludeNeighbors) {
             q.previous?.let { question.put("previous", it) }

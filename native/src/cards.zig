@@ -45,6 +45,8 @@ pub const NoteInput = struct {
     book: []const u8 = "",
     page: usize = 0,
     audio_template: []const u8 = "",
+    /// The headword's grammar line, or the AI's gender/plural for it.
+    grammar: []const u8 = "",
     fields: []const FieldMap,
 };
 
@@ -81,6 +83,33 @@ pub fn writeDefaults(w: *std.Io.Writer) !void {
     try s.write(defaults.quality);
     try s.endObject();
 
+    // Per language: the field mapping, audio source and AI instructions a
+    // profile starts from, and the levels it offers.
+    try s.objectField("languages");
+    try s.beginArray();
+    for (yomi.lang.Language.all) |l| {
+        try s.beginObject();
+        try s.objectField("code");
+        try s.write(l.code());
+        try s.objectField("name");
+        try s.write(l.name());
+        try s.objectField("fields");
+        try s.beginArray();
+        for (anki.defaultFields(l)) |f| try s.write(.{ .field = f.field, .source = @tagName(f.source) });
+        try s.endArray();
+        try s.objectField("audio_url");
+        try s.write(anki.defaultAudio(l));
+        try s.objectField("style");
+        try s.write(ai.defaultStyle(l));
+        try s.objectField("levels");
+        try s.beginArray();
+        const levels: []const yomi.learn.Level = if (l == .ja) &.{ .none, .n5, .n4, .n3, .n2, .n1 } else &.{ .none, .a1, .a2, .b1, .b2, .c1, .c2 };
+        for (levels) |lv| try s.write(.{ .id = @tagName(lv), .label = if (lv == .none) "None" else lv.label() });
+        try s.endArray();
+        try s.endObject();
+    }
+    try s.endArray();
+
     try s.objectField("ai");
     try s.beginObject();
     try s.objectField("style");
@@ -103,7 +132,27 @@ pub fn writeDefaults(w: *std.Io.Writer) !void {
     try s.endObject();
 }
 
-/// `{audio_url, fields: [{field, source, value, preview}]}` for `in`.
+/// `pickAudio({language, term, body})`: Wiktionary's answer to an
+/// `audio_lookup` card's `audio_url`.
+pub const AudioPick = struct {
+    language: []const u8,
+    term: []const u8,
+    body: []const u8,
+};
+
+/// `{url}`: the recording to download for `in.term`, or null when the
+/// page has none in its language (gw-yomi's `anki.pickWiktionaryAudio`).
+pub fn writeAudioPick(alloc: std.mem.Allocator, in: AudioPick, w: *std.Io.Writer) !void {
+    const language = yomi.lang.Language.parse(in.language) orelse .ja;
+    const url = try anki.pickWiktionaryAudio(alloc, language, in.term, in.body);
+    defer if (url) |u| alloc.free(u);
+    var s: std.json.Stringify = .{ .writer = w };
+    try s.write(.{ .url = url });
+}
+
+/// `{audio_url, audio_lookup, fields: [{field, source, value, preview}]}`
+/// for `in`. With `audio_lookup` true, `audio_url` is a Wiktionary query
+/// to send first and hand to `writeAudioPick`.
 pub fn writeFields(alloc: std.mem.Allocator, in: NoteInput, w: *std.Io.Writer) !void {
     const kind: anki.Note.Kind = if (std.mem.eql(u8, in.kind, "sentence")) .sentence else .word;
     var note = try anki.Note.create(alloc, .{
@@ -118,6 +167,7 @@ pub fn writeFields(alloc: std.mem.Allocator, in: NoteInput, w: *std.Io.Writer) !
         .book = in.book,
         .page = in.page,
         .audio_template = in.audio_template,
+        .grammar = in.grammar,
     });
     defer note.deinit(alloc);
 
@@ -125,6 +175,8 @@ pub fn writeFields(alloc: std.mem.Allocator, in: NoteInput, w: *std.Io.Writer) !
     try s.beginObject();
     try s.objectField("audio_url");
     try s.write(note.audio_url);
+    try s.objectField("audio_lookup");
+    try s.write(note.audio_lookup);
     try s.objectField("fields");
     try s.beginArray();
     for (in.fields) |f| {

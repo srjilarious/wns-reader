@@ -38,12 +38,16 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * One directory under the books folder: subfolders to browse into, then
- * books (image folders, archives and EPUBs) to open. The root is /sdcard/Manga.
+ * One directory under a books folder: subfolders to browse into, then
+ * books (image folders, archives and EPUBs) to open.
+ *
+ * With no [dir], the top of the library: the books folders
+ * ([Prefs.roots], each with its language), or straight into the one
+ * folder's books when there is only one, as before there could be more.
  */
 @Composable
 fun LibraryScreen(
-    dir: String,
+    dir: String?,
     isRoot: Boolean,
     prefs: Prefs,
     onRequestAllFiles: () -> Unit,
@@ -53,17 +57,51 @@ fun LibraryScreen(
     onUp: () -> Unit,
     onDictionaries: () -> Unit,
     onSettings: () -> Unit,
+    onFolders: () -> Unit,
 ) {
+    val roots = remember { prefs.roots }
+    val shown = dir ?: roots.singleOrNull()?.path
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
-            title = if (isRoot) "Library" else File(dir).name,
+            title = if (dir == null) "Library" else File(dir).name,
             onBack = if (isRoot) null else onUp,
         ) {
+            if (dir == null) TextButton(onClick = onFolders) { Text("Folders", fontSize = 18.sp) }
             TextButton(onClick = onDictionaries) { Text("Dictionaries", fontSize = 18.sp) }
             TextButton(onClick = onSettings) { Text("Settings", fontSize = 18.sp) }
         }
         AllFilesGate(onRequestAllFiles) {
-            Listing(dir, prefs, onOpenFolder, onOpenBook, onOpenEbook)
+            if (shown != null) {
+                Listing(shown, prefs, onOpenFolder, onOpenBook, onOpenEbook)
+            } else {
+                RootList(roots, onOpenFolder)
+            }
+        }
+    }
+}
+
+/** The books folders, each with the language its books are read in. */
+@Composable
+private fun RootList(roots: List<LibraryRoot>, onOpen: (String) -> Unit) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        items(roots, key = { it.path }) { root ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .clickable { onOpen(root.path) }
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text("▸", modifier = Modifier.width(24.dp), fontSize = 22.sp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(root.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(root.path, fontSize = 16.sp, color = Color.DarkGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Badge(root.language?.label ?: "Auto")
+            }
+            HorizontalDivider(color = Color.LightGray)
         }
     }
 }

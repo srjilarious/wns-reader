@@ -15,6 +15,12 @@
 //! gw-yomi's item keys, stamps them and appends them. `writeScan` splits
 //! a bubble into dictionary forms and says how each shows, for study
 //! mode's underlines. Offsets cross in codepoints, as for lookups.
+//!
+//! **One log per language.** Kotlin opens the log of the book's language
+//! (Japanese's in the log folder itself, where gw-read's `learn_dir`
+//! reads it; the others' in a subfolder named for the language), so a
+//! German word never counts towards Japanese and each language has its
+//! own `events-<device>.jsonl`.
 
 const std = @import("std");
 const yomi = @import("gw_yomi");
@@ -24,8 +30,10 @@ const dictionaries = @import("dictionaries.zig");
 pub const Open = struct {
     dir: []const u8,
     device: []const u8,
-    /// "none", "n5" .. "n1".
+    /// "none", "n5" .. "n1", "a1" .. "c2".
     level: []const u8 = "none",
+    /// The language the log is for: which dictionaries `writeScan` reads.
+    language: []const u8 = "ja",
 };
 
 /// One event as Kotlin sends it. `term` and `reason` are what a lookup
@@ -60,6 +68,7 @@ pub const Study = struct {
     mutex: std.Io.Mutex = .init,
     log: ?learn.Log = null,
     model: ?learn.Model = null,
+    language: yomi.lang.Language = .ja,
 
     /// Opens the log in `o.dir` (creating it on the first append) and
     /// folds every device's events into a fresh model. Replaces what was
@@ -81,8 +90,9 @@ pub const Study = struct {
         self.closeLocked();
         self.log = log;
         self.model = model;
+        self.language = yomi.lang.Language.parse(o.language) orelse .ja;
         var s: std.json.Stringify = .{ .writer = w };
-        try s.write(.{ .events = model.events, .items = model.items.count(), .file = log.path });
+        try s.write(.{ .events = model.events, .items = model.items.count(), .file = log.path, .language = self.language.code() });
     }
 
     pub fn close(self: *Study) void {
@@ -155,11 +165,18 @@ pub const Study = struct {
 
     /// The words of `text` and how each shows:
     /// `{tokens: [{start, length, key, status}]}`, offsets in codepoints,
-    /// `status` one of "unknown", "learning", "known". Empty with no
-    /// dictionary or no log open.
+    /// `status` one of "unknown", "learning", "known". Read with the open
+    /// log's language's dictionaries. Empty with no dictionary or no log
+    /// open.
     pub fn writeScan(self: *Study, alloc: std.mem.Allocator, lib: *dictionaries.Library, text: []const u8, w: *std.Io.Writer) !void {
-        const tokens = try lib.scan(alloc, text);
+        const language = blk: {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            break :blk self.language;
+        };
+        const tokens = try lib.scan(alloc, language, text);
         defer learn.freeTokens(alloc, tokens);
+        const order = lib.frequencyOrder(language);
 
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
@@ -174,7 +191,7 @@ pub const Study = struct {
                 .start = start,
                 .length = length,
                 .key = t.key,
-                .status = @tagName(m.status(t.key, t.frequency, lib.order)),
+                .status = @tagName(m.status(t.key, t.frequency, order)),
             });
         };
         try s.endArray();

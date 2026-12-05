@@ -44,11 +44,15 @@ pub const Ebook = struct {
         self.alloc.destroy(self);
     }
 
-    /// `{book: id, title, author, language, direction, cover,
+    /// `{book: id, title, author, language, detected, direction, cover,
     /// spine: [{path, linear}], toc: [{title, path, fragment, depth, spine}]}`.
-    /// `direction` is "rtl", "ltr" or "default"; a TOC entry's `spine` is
-    /// the spine index its file is at, or -1 for one outside the spine.
+    /// `language` is the package's `dc:language` as written; `detected` is
+    /// the language the opening chapters' text reads as (`detectLanguage`),
+    /// a code or null. `direction` is "rtl", "ltr" or "default"; a TOC
+    /// entry's `spine` is the spine index its file is at, or -1 for one
+    /// outside the spine.
     pub fn writeInfo(self: *Ebook, id: i32, w: *std.Io.Writer) !void {
+        const detected = self.detectLanguage();
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         const pkg = self.book.package;
@@ -63,6 +67,8 @@ pub const Ebook = struct {
         try s.write(pkg.author);
         try s.objectField("language");
         try s.write(pkg.language);
+        try s.objectField("detected");
+        try s.write(if (detected) |l| l.code() else null);
         try s.objectField("direction");
         try s.write(@tagName(pkg.direction));
         try s.objectField("cover");
@@ -77,6 +83,34 @@ pub const Ebook = struct {
         }
         try s.endArray();
         try s.endObject();
+    }
+
+    /// How much text `detectLanguage` gathers before deciding.
+    const detect_bytes: usize = 8 * 1024;
+
+    /// The language of the book's text as gw-yomi's `lang.detect` reads
+    /// it, from the opening spine items (title pages are short, so it
+    /// keeps going until it has a few KB of prose), or null when it can't
+    /// tell. The package's own `dc:language` is often wrong ("en" on
+    /// everything a converter touched), so this is what Kotlin checks it
+    /// against.
+    pub fn detectLanguage(self: *Ebook) ?yomi.lang.Language {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        var arena: std.heap.ArenaAllocator = .init(self.alloc);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var text: std.ArrayList(u8) = .empty;
+        for (self.book.package.spine) |item| {
+            if (text.items.len >= detect_bytes) break;
+            const src = self.book.read(a, item.path) catch continue;
+            const blocks = epub.textBlocks(a, src) catch continue;
+            for (blocks) |b| {
+                text.appendSlice(a, b) catch return null;
+                text.append(a, '\n') catch return null;
+            }
+        }
+        return yomi.lang.detect(text.items);
     }
 
     /// The bytes of the file at zip path `path`. Caller owns them.
@@ -102,15 +136,19 @@ fn fileTitle(path: []const u8) []const u8 {
     return base[0 .. base.len - ext.len];
 }
 
-/// `splitSentences({blocks: [text...]})`.
+/// `splitSentences({blocks: [text...], language})`.
 pub const SplitInput = struct {
     blocks: []const []const u8,
+    /// The book's language code; its sentence rules (gw-yomi's
+    /// `sentences.splitIn`).
+    language: []const u8 = "ja",
 };
 
 /// `in`'s paragraphs as sentences: `{sentences: [{block, start, end}]}`,
 /// offsets in codepoints, `end` exclusive.
 pub fn writeSentences(alloc: std.mem.Allocator, in: SplitInput, w: *std.Io.Writer) !void {
-    const found = try sentences.split(alloc, in.blocks);
+    const language = yomi.lang.Language.parse(in.language) orelse .ja;
+    const found = try sentences.splitIn(alloc, language, in.blocks);
     defer alloc.free(found);
     var s: std.json.Stringify = .{ .writer = w };
     try s.write(.{ .sentences = found });

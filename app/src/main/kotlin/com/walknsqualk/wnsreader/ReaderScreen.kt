@@ -123,10 +123,14 @@ class PageLoader(private val book: Int, private val maxSide: Int) {
 fun ReaderScreen(path: String, prefs: Prefs, onBack: () -> Unit) {
     var book by remember(path) { mutableStateOf<BookInfo?>(null) }
     var openError by remember(path) { mutableStateOf<String?>(null) }
+    val language = remember(path) { BookLanguage.forManga(prefs, path) }
 
     LaunchedEffect(path) {
         withContext(Dispatchers.IO) {
             try {
+                // The book's language's settings and learner log, before
+                // anything is looked up.
+                Learner.enter(prefs, language)
                 book = NativeCore.open(path)
             } catch (e: NativeException) {
                 openError = e.message
@@ -145,7 +149,7 @@ fun ReaderScreen(path: String, prefs: Prefs, onBack: () -> Unit) {
             Text("Couldn't open this book: $openError", modifier = Modifier.padding(32.dp), fontSize = 18.sp)
         }
         current == null -> Text("Opening…", modifier = Modifier.padding(32.dp), fontSize = 18.sp)
-        else -> Reader(current, path, prefs, onBack)
+        else -> Reader(current, path, prefs, language, onBack)
     }
 }
 
@@ -165,7 +169,7 @@ internal fun FullScreen() {
 }
 
 @Composable
-private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Unit) {
+private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Language, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val metrics = context.resources.displayMetrics
@@ -179,6 +183,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
     var chrome by remember { mutableStateOf(false) }
     var showBoxes by remember { mutableStateOf(prefs.showBubbleBoxes) }
     var panelSide by remember { mutableStateOf(prefs.panelSide) }
+    var panelScale by remember { mutableIntStateOf(prefs.panelTextScale) }
     // The card being made, over everything else, and the note shown after.
     var card by remember { mutableStateOf<Pair<JSONObject, Block>?>(null) }
     // The term the card in progress is for (null for a sentence card) and
@@ -340,6 +345,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
                     title = book.title,
                     page = index + 1,
                     block = selected,
+                    language = language,
                 )
             }
             val panel: @Composable (Modifier) -> Unit = { modifier ->
@@ -348,6 +354,12 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
                     position = position,
                     count = text.order.size,
                     side = panelSide,
+                    language = language,
+                    textScale = panelScale / 100f,
+                    onTextScale = { delta ->
+                        panelScale = (panelScale + delta).coerceIn(40, 200)
+                        prefs.panelTextScale = panelScale
+                    },
                     aiEnabled = prefs.aiEnabled,
                     aiLabel = prefs.provider().label,
                     bookmarked = markHere != null,
@@ -447,6 +459,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, onBack: () -> Uni
             shown?.let { current ->
                 CardFlow(
                     prefs = prefs,
+                    language = language,
                     bookId = book.id,
                     page = current,
                     bubble = cardBubble,
