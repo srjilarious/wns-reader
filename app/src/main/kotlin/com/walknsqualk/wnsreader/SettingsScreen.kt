@@ -357,9 +357,8 @@ private fun AnkiSettings(prefs: Prefs) {
     val sources = listOf("") + prefs.defaults.sources
     fieldNames.forEach { name ->
         val current = mapping.firstOrNull { it.field == name }?.source.orEmpty()
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(name, modifier = Modifier.width(200.dp), fontSize = 18.sp)
-            Dropdown(current.ifEmpty { "(empty)" }, sources.map { it to it.ifEmpty { "(empty)" } }) { chosen ->
+        LabeledControl(name, labelWidth = 150.dp) {
+            DropdownChoice(current.ifEmpty { "(empty)" } + " ▾", sources.map { it to it.ifEmpty { "(empty)" } }) { chosen ->
                 mapping = fieldNames.mapNotNull { field ->
                     val source = if (field == name) chosen else mapping.firstOrNull { it.field == field }?.source.orEmpty()
                     source.takeIf { it.isNotEmpty() }?.let { FieldMap(field, it) }
@@ -406,21 +405,7 @@ private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
 
 @Composable
 private fun <T> Choice(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    Column {
-        Text(label, fontSize = 18.sp)
-        FlowRow {
-            options.forEach { (value, text) ->
-                TextButton(onClick = { onSelect(value) }) {
-                    Text(
-                        text,
-                        fontSize = 18.sp,
-                        fontWeight = if (value == selected) FontWeight.Bold else FontWeight.Normal,
-                        textDecoration = if (value == selected) TextDecoration.Underline else TextDecoration.None,
-                    )
-                }
-            }
-        }
-    }
+    ChoicePicker(options, selected, onSelect, label = label)
 }
 
 @Composable
@@ -467,22 +452,8 @@ private fun NumberField(label: String, value: Int, onChange: (Int) -> Unit) {
 private fun PickField(label: String, value: String, choices: List<String>, onChange: (String) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(modifier = Modifier.weight(1f)) { Field(label, value, placeholder = "", onChange = onChange) }
-        if (choices.isNotEmpty()) Dropdown("Choose ▾", choices.map { it to it }, onChange)
+        if (choices.isNotEmpty()) DropdownChoice("Choose ▾", choices.map { it to it }, onSelect = onChange)
     }
 }
 
-@Composable
-private fun <T> Dropdown(label: String, options: List<Pair<T, String>>, onSelect: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(onClick = { open = true }) { Text(label, fontSize = 17.sp) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEach { (value, text) ->
-                DropdownMenuItem(text = { Text(text, fontSize = 18.sp) }, onClick = {
-                    open = false
-                    onSelect(value)
-                })
-            }
-        }
-    }
-}
+

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -402,11 +403,12 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
         // manga page does: it shrinks to the rest of the screen, and
         // reader.js lays it out again there with the selection in view.
         val panelOpen = selected != null && loaded != null
+        val fitted = panelSide.fitting(maxWidth)
         val room = when {
             !panelOpen -> Modifier
-            panelSide == PanelSide.LEFT -> Modifier.padding(start = panelWidth)
-            panelSide == PanelSide.RIGHT -> Modifier.padding(end = panelWidth)
-            panelSide == PanelSide.TOP -> Modifier.padding(top = panelHeight)
+            fitted == PanelSide.LEFT -> Modifier.padding(start = panelWidth)
+            fitted == PanelSide.RIGHT -> Modifier.padding(end = panelWidth)
+            fitted == PanelSide.TOP -> Modifier.padding(top = panelHeight)
             else -> Modifier.padding(bottom = panelHeight)
         }
         // The page between its controls: a page-turn strip down each side
@@ -459,7 +461,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
                     language = language,
                 )
             }
-            SidePanel(panelSide, panelWidth, panelHeight) { modifier ->
+            SidePanel(fitted, panelWidth, panelHeight) { modifier ->
                 BubblePanel(
                     text = sentence,
                     position = sentenceIndex,
@@ -806,25 +808,26 @@ private fun EbookChrome(
     var slider by remember(page) { mutableFloatStateOf(page.toFloat()) }
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
         Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onBack) { Text("‹ Library", fontSize = 18.sp) }
-                Text(title, modifier = Modifier.weight(1f).padding(horizontal = 8.dp), fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton(onClick = onContents) { Text("Contents", fontSize = 18.sp) }
-                TextButton(onClick = onBookmarks) { Text(if (bookmarkCount > 0) "Bookmarks ($bookmarkCount)" else "Bookmarks", fontSize = 18.sp) }
+            ScreenHeader(title, onBack, backLabel = "‹ Library", titleSize = 20) {
+                TextButton(onClick = onContents) { ButtonLabel("Contents") }
+                TextButton(onClick = onBookmarks) { ButtonLabel(if (bookmarkCount > 0) "Bookmarks ($bookmarkCount)" else "Bookmarks") }
             }
-            Row(
+            // Wraps onto a second line on a phone.
+            FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { onTextSize(-10) }) { Text("A−", fontSize = 18.sp) }
-                TextButton(onClick = { onTextSize(10) }) { Text("A+", fontSize = 20.sp) }
-                Text("Margin $margin", fontSize = 18.sp, modifier = Modifier.padding(start = 8.dp))
-                TextButton(onClick = { onMargin(-8) }, enabled = margin > 0) { Text("−", fontSize = 20.sp) }
-                TextButton(onClick = { onMargin(8) }) { Text("+", fontSize = 20.sp) }
-                TextButton(onClick = onLayout) { Text(layoutLabel, fontSize = 18.sp) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Text", fontSize = 18.sp, modifier = Modifier.padding(start = 8.dp))
+                    TextButton(onClick = { onTextSize(-10) }) { ButtonLabel("A−") }
+                    TextButton(onClick = { onTextSize(10) }) { ButtonLabel("A+", fontSize = 20) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Margin $margin", fontSize = 18.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 8.dp))
+                    TextButton(onClick = { onMargin(-8) }, enabled = margin > 0) { ButtonLabel("−", fontSize = 20) }
+                    TextButton(onClick = { onMargin(8) }) { ButtonLabel("+", fontSize = 20) }
+                }
+                TextButton(onClick = onLayout) { ButtonLabel(layoutLabel) }
             }
             HorizontalDivider(color = Color.Black)
         }
@@ -834,7 +837,7 @@ private fun EbookChrome(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Ch. ${chapter + 1}/$chapterCount  ·  ${slider.roundToInt() + 1}/$pageCount", modifier = Modifier.width(200.dp), fontSize = 18.sp)
+                Text("Ch. ${chapter + 1}/$chapterCount  ·  ${slider.roundToInt() + 1}/$pageCount", modifier = Modifier.padding(end = 12.dp), fontSize = 18.sp, maxLines = 1, softWrap = false)
                 if (pageCount > 1) {
                     Slider(
                         value = slider,

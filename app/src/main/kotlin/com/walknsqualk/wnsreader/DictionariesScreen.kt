@@ -146,18 +146,7 @@ fun DictionariesScreen(prefs: Prefs, onBack: () -> Unit) {
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Row {
-                Language.entries.forEach { l ->
-                    TextButton(onClick = { language = l }, enabled = !installing) {
-                        Text(
-                            l.label,
-                            fontSize = 18.sp,
-                            fontWeight = if (l == language) FontWeight.Bold else FontWeight.Normal,
-                            textDecoration = if (l == language) TextDecoration.Underline else TextDecoration.None,
-                        )
-                    }
-                }
-            }
+            ChoicePicker(Language.entries.map { it to it.label }, language, { language = it }, enabled = !installing)
             Section("Installed for ${language.label}")
             SlotRow("Terms", status?.terms)
             SlotRow("Frequency", status?.frequency)
@@ -216,7 +205,7 @@ fun DictionariesScreen(prefs: Prefs, onBack: () -> Unit) {
             }
             zips.forEach { zip ->
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(zip.name, fontSize = 18.sp)
                         Text("%.1f MB".format(zip.length() / 1_048_576.0), fontSize = 15.sp, color = Color.DarkGray)
                     }

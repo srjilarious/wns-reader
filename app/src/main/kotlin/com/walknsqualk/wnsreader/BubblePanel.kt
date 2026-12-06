@@ -332,11 +332,14 @@ private fun PanelContent(
     }
 
     Column(modifier = modifier) {
-        Row(
+        // A flow, not a row: with the panel's text made large, or on a
+        // phone, the buttons wrap rather than squeeze.
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 if (position >= 0) "$unit ${position + 1} of $count" else unit,
@@ -344,13 +347,15 @@ private fun PanelContent(
                     .weight(1f)
                     .padding(start = 8.dp),
                 fontSize = 16.sp,
+                maxLines = 1,
+                softWrap = false,
             )
             if (learning) {
                 TextButton(onClick = { onStudyChange(!studying) }) {
-                    Text(if (studying) "Study: on" else "Study: off", fontSize = 16.sp, fontWeight = if (studying) FontWeight.Bold else FontWeight.Normal)
+                    ButtonLabel(if (studying) "Study: on" else "Study: off", fontSize = 16, bold = studying)
                 }
             }
-            TextButton(onClick = onClose) { Text("Close", fontSize = 18.sp) }
+            TextButton(onClick = onClose) { ButtonLabel("Close") }
         }
         // Wraps onto more lines when the panel is narrow.
         FlowRow(
@@ -428,10 +433,10 @@ private fun PanelContent(
                 !current.found -> Hint("Nothing found there.")
                 else -> Column(modifier = Modifier.weight(1f)) {
                     if (learning && word != null) {
-                        Row(modifier = Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(word.term, modifier = Modifier.padding(start = 8.dp).weight(1f), fontSize = 16.sp, color = Color.DarkGray)
-                            TextButton(onClick = { mark(true) }) { Text("I know this", fontSize = 16.sp) }
-                            TextButton(onClick = { mark(false) }) { Text("I don't", fontSize = 16.sp) }
+                        FlowRow(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                            Text(word.term, modifier = Modifier.padding(start = 8.dp).weight(1f), fontSize = 16.sp, color = Color.DarkGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TextButton(onClick = { mark(true) }) { ButtonLabel("I know this", fontSize = 16) }
+                            TextButton(onClick = { mark(false) }) { ButtonLabel("I don't", fontSize = 16) }
                         }
                         HorizontalDivider(color = Color.LightGray)
                     }
@@ -473,7 +478,7 @@ private fun ViewTab(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun PinMenu(side: PanelSide, onSideChange: (PanelSide) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) { Text("Pin: ${side.label} ▾", fontSize = 16.sp) }
+        TextButton(onClick = { open = true }) { ButtonLabel("Pin: ${side.label} ▾", fontSize = 16) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             PanelSide.entries.forEach { choice ->
                 DropdownMenuItem(
@@ -540,10 +545,9 @@ private fun AiView(
             is AiState.Done -> when (val outcome = state.outcome) {
                 is AiOutcome.Answer -> {
                     Text(outcome.text, fontSize = 19.sp, lineHeight = 28.sp)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
                         if (outcome.cached) Text("From the answer cache", fontSize = 15.sp, color = Color.DarkGray)
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = onAskAgain) { Text("Ask again", fontSize = 16.sp) }
+                        TextButton(onClick = onAskAgain) { ButtonLabel("Ask again", fontSize = 16) }
                     }
                     chat.forEach { ChatTurnView(it) }
                     pending?.let {

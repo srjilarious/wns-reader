@@ -294,7 +294,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Languag
         val uncovered = if (bubble == null) {
             null
         } else {
-            when (panelSide) {
+            when (panelSide.fitting(maxWidth)) {
                 PanelSide.LEFT -> Rect(panelW, 0f, viewW, viewH)
                 PanelSide.RIGHT -> Rect(0f, 0f, viewW - panelW, viewH)
                 PanelSide.TOP -> Rect(0f, panelH, viewW, viewH)
@@ -413,7 +413,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Languag
                     modifier = modifier,
                 )
             }
-            SidePanel(panelSide, panelWidth, panelHeight, panel)
+            SidePanel(panelSide.fitting(maxWidth), panelWidth, panelHeight, panel)
         }
 
         if (chrome) {
@@ -519,6 +519,19 @@ internal fun BoxScope.SidePanel(side: PanelSide, width: Dp, height: Dp, panel: @
  * [PANEL_MAX_SHARE].
  */
 internal const val PANEL_SHARE = 0.42f
+
+/**
+ * Where the panel goes on a screen [width] wide: where it's pinned, except
+ * that on a narrow one (a phone held upright) a panel down a side would
+ * leave next to no page, so Left and Right go to the top and bottom. The
+ * pin itself is kept, for when there's room again.
+ */
+internal fun PanelSide.fitting(width: Dp): PanelSide = when {
+    width >= NARROW -> this
+    this == PanelSide.LEFT -> PanelSide.TOP
+    this == PanelSide.RIGHT -> PanelSide.BOTTOM
+    else -> this
+}
 internal const val PANEL_MAX_SHARE = 0.85f
 internal val PANEL_MIN_WIDTH = 360.dp
 internal val PANEL_MIN_HEIGHT = 320.dp
@@ -711,17 +724,11 @@ private fun ReaderChrome(
 ) {
     var slider by remember(index) { mutableFloatStateOf(index.toFloat()) }
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color.White)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack) { Text("‹ Library", fontSize = 18.sp) }
-            Text(title, modifier = Modifier.weight(1f).padding(horizontal = 8.dp), fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            TextButton(onClick = onBookmarks) { Text(if (bookmarkCount > 0) "Bookmarks ($bookmarkCount)" else "Bookmarks", fontSize = 18.sp) }
-            TextButton(onClick = onToggleBoxes) { Text(if (showBoxes) "Hide boxes" else "Show boxes", fontSize = 18.sp) }
+        Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+            ScreenHeader(title, onBack, backLabel = "‹ Library", titleSize = 20) {
+                TextButton(onClick = onBookmarks) { ButtonLabel(if (bookmarkCount > 0) "Bookmarks ($bookmarkCount)" else "Bookmarks") }
+                TextButton(onClick = onToggleBoxes) { ButtonLabel(if (showBoxes) "Hide boxes" else "Show boxes") }
+            }
         }
         if (pageCount > 1) {
             Row(
@@ -731,7 +738,7 @@ private fun ReaderChrome(
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("${slider.roundToInt() + 1} / $pageCount", modifier = Modifier.width(110.dp), fontSize = 18.sp)
+                Text("${slider.roundToInt() + 1} / $pageCount", modifier = Modifier.padding(end = 12.dp), fontSize = 18.sp, maxLines = 1, softWrap = false)
                 Slider(
                     value = slider,
                     onValueChange = { slider = it },

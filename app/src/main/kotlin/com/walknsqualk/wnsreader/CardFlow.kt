@@ -15,8 +15,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -290,14 +290,15 @@ private fun CropView(
             }
         }
         if (failed) Text("Couldn't cut the picture out of this page.", modifier = Modifier.padding(horizontal = 16.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            // Wraps on a phone instead of squeezing the buttons.
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(onClick = onCancel, enabled = !encoding) { Text("Cancel", fontSize = 18.sp) }
-            Spacer(Modifier.weight(1f))
             OutlinedButton(onClick = onSkip, enabled = !encoding) { Text("No picture", fontSize = 18.sp) }
             Button(
                 onClick = {
@@ -378,16 +379,17 @@ private fun PreviewView(
             }
         }
         problem?.let { Text(it, modifier = Modifier.padding(16.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold) }
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            // Wraps on a phone instead of squeezing the buttons.
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(onClick = onCancel, enabled = !adding) { Text("Cancel", fontSize = 18.sp) }
             OutlinedButton(onClick = onEdit, enabled = !adding) { Text("Edit…", fontSize = 18.sp) }
             if (onRecrop != null) OutlinedButton(onClick = onRecrop, enabled = !adding) { Text("Picture…", fontSize = 18.sp) }
-            Spacer(Modifier.weight(1f))
             Button(onClick = onAdd, enabled = !adding && audio != CardAudio.Checking) {
                 Text(if (adding) "Adding…" else "Add card", fontSize = 18.sp)
             }
@@ -566,14 +568,15 @@ private fun EditView(
             EditField("Meaning (one sense per line)", meaning, singleLine = false) { meaning = it }
             EditField("AI notes", notes, singleLine = false) { notes = it }
         }
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            // Wraps on a phone instead of squeezing the buttons.
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(onClick = onCancel) { Text("Cancel", fontSize = 18.sp) }
-            Spacer(Modifier.weight(1f))
             Button(onClick = ::apply) { Text("Done", fontSize = 18.sp) }
         }
     }

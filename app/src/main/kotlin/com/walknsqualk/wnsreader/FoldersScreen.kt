@@ -65,27 +65,19 @@ fun FoldersScreen(prefs: Prefs, onBack: () -> Unit) {
             roots.forEachIndexed { i, root ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(root.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Text(root.path, fontSize = 16.sp, color = Color.DarkGray)
                         }
                         if (roots.size > 1) {
-                            TextButton(onClick = { save(roots.filterIndexed { j, _ -> j != i }) }) { Text("Remove", fontSize = 18.sp) }
+                            TextButton(onClick = { save(roots.filterIndexed { j, _ -> j != i }) }) { ButtonLabel("Remove") }
                         }
                     }
-                    FlowRow {
-                        (listOf<Language?>(null) + Language.entries).forEach { language ->
-                            val selected = root.language == language
-                            TextButton(onClick = { save(roots.mapIndexed { j, r -> if (j == i) r.copy(language = language) else r }) }) {
-                                Text(
-                                    language?.label ?: "Auto",
-                                    fontSize = 18.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    textDecoration = if (selected) TextDecoration.Underline else TextDecoration.None,
-                                )
-                            }
-                        }
-                    }
+                    ChoicePicker(
+                        options = (listOf<Language?>(null) + Language.entries).map { it to (it?.label ?: "Auto") },
+                        selected = root.language,
+                        onSelect = { language -> save(roots.mapIndexed { j, r -> if (j == i) r.copy(language = language) else r }) },
+                    )
                 }
                 HorizontalDivider(color = Color.LightGray)
             }
