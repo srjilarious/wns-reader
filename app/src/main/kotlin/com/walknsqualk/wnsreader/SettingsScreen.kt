@@ -38,7 +38,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -85,7 +84,7 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onDiagnostics: () -> Unit) 
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             ReadingSettings(prefs)
-            HorizontalDivider(color = Color.Black)
+            HorizontalDivider(color = LocalInk.current.text)
             Choice(
                 label = "Language: the AI instructions, study level, learner log and Anki settings below are this language's",
                 options = Language.entries.map { it to it.label },
@@ -99,12 +98,12 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onDiagnostics: () -> Unit) 
             // Keyed on the language, so every field below reads its own.
             key(profile) {
                 AiSettings(prefs)
-                HorizontalDivider(color = Color.Black)
+                HorizontalDivider(color = LocalInk.current.text)
                 StudySettings(prefs)
-                HorizontalDivider(color = Color.Black)
+                HorizontalDivider(color = LocalInk.current.text)
                 AnkiSettings(prefs)
             }
-            HorizontalDivider(color = Color.Black)
+            HorizontalDivider(color = LocalInk.current.text)
             OutlinedButton(onClick = onDiagnostics) { Text("Diagnostics", fontSize = 18.sp) }
         }
     }
@@ -128,6 +127,29 @@ private fun ReadingSettings(prefs: Prefs) {
         boxes = it
         prefs.showBubbleBoxes = it
     }
+    val appearance = LocalAppearance.current
+    Choice(
+        label = "Theme (the readers' bar can switch it too)",
+        options = ThemeMode.entries.map { it to it.label },
+        selected = appearance.mode,
+        onSelect = { appearance.changeMode(it) },
+    )
+    var ebookPage by remember { mutableStateOf(prefs.ebookPage) }
+    Choice(
+        label = "Ebook pages (sepia is softer than black on white)",
+        options = EbookPage.entries.map { it to it.label },
+        selected = ebookPage,
+        onSelect = {
+            ebookPage = it
+            prefs.ebookPage = it
+        },
+    )
+    LabeledControl("Screen light: ${brightnessLabel(appearance.brightness)}", labelWidth = 280.dp) {
+        OutlinedButton(onClick = { appearance.changeBrightness(null) }, enabled = appearance.brightness != null) {
+            ButtonLabel("Follow system", fontSize = 17)
+        }
+    }
+    Text("In the readers the volume keys set the screen light.", fontSize = 16.sp, color = LocalInk.current.dim)
 }
 
 /**
@@ -199,7 +221,7 @@ private fun StudySettings(prefs: Prefs) {
         }
     }) { Text("Show what's giving trouble", fontSize = 18.sp) }
     weak?.let { lines ->
-        if (lines.isEmpty()) Text("Nothing giving trouble yet.", fontSize = 16.sp, color = Color.DarkGray)
+        if (lines.isEmpty()) Text("Nothing giving trouble yet.", fontSize = 16.sp, color = LocalInk.current.dim)
         lines.forEach { Text(it, fontSize = 16.sp) }
     }
 }
@@ -421,7 +443,7 @@ private fun Field(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
-        placeholder = { if (placeholder.isNotEmpty()) Text(placeholder, color = Color.Gray) },
+        placeholder = { if (placeholder.isNotEmpty()) Text(placeholder, color = LocalInk.current.faint) },
         singleLine = singleLine,
         minLines = if (singleLine) 1 else 3,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,

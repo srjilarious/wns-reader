@@ -49,7 +49,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -118,6 +118,7 @@ fun EbookScreen(path: String, prefs: Prefs, onBack: () -> Unit) {
         onDispose { book?.let { NativeCore.closeEbook(it.id) } }
     }
     FullScreen()
+    VolumeKeysSetBrightness()
 
     val current = book
     when {
@@ -208,6 +209,21 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
     // Guarded: Compose effects can run before the chapter's script has
     // defined `wns` (the first frame, or a chapter still loading).
     fun js(code: String) = webView.evaluateJavascript("window.wns && $code", null)
+
+    // The page's tone: sepia if Settings asks for it, else the app's
+    // theme. A chapter that loads later reads it from the bridge on
+    // start; the one showing is recoloured in place.
+    val pageInk = ebookPageInk(prefs.ebookPage, LocalAppearance.current.isDark())
+    val tone = when (pageInk) {
+        SepiaInk -> "sepia"
+        DarkInk -> "dark"
+        else -> "light"
+    }
+    LaunchedEffect(tone) {
+        bridge.tone = tone
+        webView.setBackgroundColor(pageInk.paper.toArgb())
+        js("wns.setTone('$tone')")
+    }
 
     fun select(sentence: Int?, at: Int? = null, span: IntRange? = null) {
         selected = sentence
@@ -421,33 +437,37 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
         // The page between its controls: a page-turn strip down each side
         // (the next page is on the left in a right-to-left book, as in
         // manga), the menu button above and the page count below.
-        Column(modifier = Modifier.fillMaxSize().then(room)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(CONTROL_BAR),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        // The bars and strips beside the page share its paper, so a
+        // sepia page isn't framed in white or black.
+        PagePaper(pageInk, Modifier.fillMaxSize().then(room)) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(CONTROL_BAR),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${book.title}  ·  ${language.label}",
+                        modifier = Modifier.weight(1f).padding(start = 16.dp),
+                        fontSize = 14.sp,
+                        color = LocalInk.current.dim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TextButton(onClick = { chrome = !chrome }) { Text("☰ Menu", fontSize = 16.sp) }
+                }
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    PageTurnStrip(if (book.rtl) "›" else "‹") { turn(if (book.rtl) 1 else -1) }
+                    AndroidView(factory = { webView }, modifier = Modifier.weight(1f).fillMaxHeight())
+                    PageTurnStrip(if (book.rtl) "‹" else "›") { turn(if (book.rtl) -1 else 1) }
+                }
                 Text(
-                    "${book.title}  ·  ${language.label}",
-                    modifier = Modifier.weight(1f).padding(start = 16.dp),
-                    fontSize = 14.sp,
-                    color = Color.DarkGray,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    "Ch. ${chapterIndex + 1}/${book.spine.size}  ·  ${page + 1}/$pages",
+                    modifier = Modifier.fillMaxWidth().height(CONTROL_BAR).padding(top = 6.dp),
+                    fontSize = 15.sp,
+                    color = LocalInk.current.dim,
+                    textAlign = TextAlign.Center,
                 )
-                TextButton(onClick = { chrome = !chrome }) { Text("☰ Menu", fontSize = 16.sp) }
             }
-            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                PageTurnStrip(if (book.rtl) "›" else "‹") { turn(if (book.rtl) 1 else -1) }
-                AndroidView(factory = { webView }, modifier = Modifier.weight(1f).fillMaxHeight())
-                PageTurnStrip(if (book.rtl) "‹" else "›") { turn(if (book.rtl) -1 else 1) }
-            }
-            Text(
-                "Ch. ${chapterIndex + 1}/${book.spine.size}  ·  ${page + 1}/$pages",
-                modifier = Modifier.fillMaxWidth().height(CONTROL_BAR).padding(top = 6.dp),
-                fontSize = 15.sp,
-                color = Color.DarkGray,
-                textAlign = TextAlign.Center,
-            )
         }
 
         val sentenceIndex = selected
@@ -617,9 +637,9 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 24.dp)
-                    .background(Color.Black)
+                    .background(LocalInk.current.text)
                     .padding(horizontal = 20.dp, vertical = 10.dp),
-                color = Color.White,
+                color = LocalInk.current.paper,
                 fontSize = 18.sp,
             )
         }
@@ -677,7 +697,7 @@ private fun PageTurnStrip(arrow: String, onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(arrow, fontSize = 30.sp, color = Color.Gray)
+        Text(arrow, fontSize = 30.sp, color = LocalInk.current.faint)
     }
 }
 
@@ -696,6 +716,9 @@ private class EbookBridge {
     /** What reader.js reads on start: layout, direction, margin, where to open. */
     @Volatile var config: String = "{}"
 
+    /** The page's colours in reader.js: "light", "dark" or "sepia" ([ebookPageInk]). */
+    @Volatile var tone: String = "light"
+
     var chapterLoaded: (String) -> Unit = {}
     var pageShown: (Int, Int, Int) -> Unit = { _, _, _ -> }
     var tapped: (Int, Int, Double, Double) -> Unit = { _, _, _, _ -> }
@@ -704,6 +727,8 @@ private class EbookBridge {
     var link: (String) -> Unit = {}
 
     @JavascriptInterface fun config(): String = config
+
+    @JavascriptInterface fun tone(): String = tone
 
     @JavascriptInterface fun onChapter(json: String) { main.post { chapterLoaded(json) } }
 
@@ -741,7 +766,6 @@ private fun createWebView(context: Context, bookId: Int, bridge: EbookBridge, te
         overScrollMode = View.OVER_SCROLL_NEVER
         isLongClickable = false
         setOnLongClickListener { true }
-        setBackgroundColor(android.graphics.Color.WHITE)
         addJavascriptInterface(bridge, "WnsBridge")
         webViewClient = BookClient(context, bookId)
         webChromeClient = object : android.webkit.WebChromeClient() {
@@ -825,10 +849,11 @@ private fun EbookChrome(
 ) {
     var slider by remember(page) { mutableFloatStateOf(page.toFloat()) }
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-        Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+        Column(modifier = Modifier.fillMaxWidth().background(LocalInk.current.paper)) {
             ScreenHeader(title, onBack, backLabel = "‹ Library", titleSize = 20) {
                 TextButton(onClick = onContents) { ButtonLabel("Contents") }
                 TextButton(onClick = onBookmarks) { ButtonLabel(if (bookmarkCount > 0) "Bookmarks ($bookmarkCount)" else "Bookmarks") }
+                ThemeToggleButton()
             }
             // Wraps onto a second line on a phone.
             FlowRow(
@@ -847,10 +872,10 @@ private fun EbookChrome(
                 }
                 TextButton(onClick = onLayout) { ButtonLabel(layoutLabel) }
             }
-            HorizontalDivider(color = Color.Black)
+            HorizontalDivider(color = LocalInk.current.text)
         }
-        Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
-            HorizontalDivider(color = Color.Black)
+        Column(modifier = Modifier.fillMaxWidth().background(LocalInk.current.paper)) {
+            HorizontalDivider(color = LocalInk.current.text)
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -879,7 +904,7 @@ private fun Contents(book: EpubInfo, current: Int, onPick: (spine: Int, fragment
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(LocalInk.current.paper)
             .pointerInput(Unit) { awaitEachGesture { do { val event = awaitPointerEvent() } while (event.changes.any { it.pressed }) } },
     ) {
         ScreenHeader("Contents", onBack = onClose)
@@ -894,7 +919,7 @@ private fun Contents(book: EpubInfo, current: Int, onPick: (spine: Int, fragment
                     fontSize = 20.sp,
                     fontWeight = if (entry.spine == current) FontWeight.Bold else FontWeight.Normal,
                 )
-                HorizontalDivider(color = Color.LightGray)
+                HorizontalDivider(color = LocalInk.current.rule)
             }
         }
     }

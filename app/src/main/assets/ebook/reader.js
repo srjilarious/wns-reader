@@ -17,7 +17,7 @@
 // running leftward. After layout every line's position is measured, and
 // the lines are cut into pages that each hold as many whole lines as fit
 // (`stops`). A page turn scrolls so its first line sits at the right
-// margin, and white masks hide whatever of the neighbouring pages shows
+// margin, and page-coloured masks hide whatever of the neighbouring pages shows
 // in the margins, so no line is ever cut in half, whatever the text size,
 // ruby or headings do to the line pitch.
 //
@@ -40,6 +40,17 @@
   const SKIP = "rt,rp,script,style,head";
 
   let config = { mode: "auto", rtl: false, margin: 24, target: { kind: "start" } };
+  // The page's colours: "light", "dark" or "sepia" (reader.css
+  // `wns-dark`, `wns-sepia`), from the app's theme and settings. Read
+  // from the bridge rather than the config: the theme can change while a
+  // chapter is open (wns.setTone).
+  let tone = "light";
+
+  function applyTone() {
+    const de = document.documentElement;
+    de.classList.toggle("wns-dark", tone === "dark");
+    de.classList.toggle("wns-sepia", tone === "sepia");
+  }
   // Decided once, on the book's own styles: after the first layout the
   // computed writing mode is the one set here, so asking again on a
   // resize would only read back our own choice.
@@ -184,6 +195,7 @@
   function layout() {
     const de = document.documentElement;
     de.classList.add("wns");
+    applyTone();
     if (vertical === null) vertical = decideVertical();
     de.classList.toggle("wns-v", vertical);
     de.classList.toggle("wns-h", !vertical);
@@ -513,6 +525,11 @@
       setHighlight("sel", [r]);
     },
     clearSelection() { setHighlight("sel", []); },
+    // The app's theme changed: recolour in place, nothing moves.
+    setTone(t) {
+      tone = t;
+      applyTone();
+    },
     // marks: [[block, start, length, status]], status "u" or "l".
     marks(list) {
       const unknown = [];
@@ -552,6 +569,7 @@
 
   function start() {
     try { config = Object.assign(config, JSON.parse(bridge.config())); } catch (e) {}
+    try { tone = String(bridge.tone()); } catch (e) {}
     console.info("reader.js start " + location.pathname + " " + viewW() + "x" + viewH() + " rtl=" + config.rtl + " mode=" + config.mode);
     collectBlocks();
     layout();

@@ -28,7 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,11 +96,11 @@ private fun RootList(roots: List<LibraryRoot>, onOpen: (String) -> Unit) {
                 Text("▸", modifier = Modifier.width(24.dp), fontSize = 22.sp)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(root.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(root.path, fontSize = 16.sp, color = Color.DarkGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(root.path, fontSize = 16.sp, color = LocalInk.current.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Badge(root.language?.label ?: "Auto")
             }
-            HorizontalDivider(color = Color.LightGray)
+            HorizontalDivider(color = LocalInk.current.rule)
         }
     }
 }
@@ -154,7 +153,7 @@ private fun Listing(dir: String, prefs: Prefs, onOpenFolder: (String) -> Unit, o
                             EntryKind.BOOK, EntryKind.ARCHIVE -> onOpenBook(entry.path)
                         }
                     }
-                    HorizontalDivider(color = Color.LightGray)
+                    HorizontalDivider(color = LocalInk.current.rule)
                 }
             }
         }
@@ -190,9 +189,9 @@ private fun EntryRow(entry: LibraryEntry, prefs: Prefs, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             if (entry.kind == EntryKind.EPUB) {
-                prefs.ebookPosition(entry.path)?.let { Text("chapter ${it.chapter + 1}", fontSize = 16.sp, color = Color.DarkGray) }
+                prefs.ebookPosition(entry.path)?.let { Text("chapter ${it.chapter + 1}", fontSize = 16.sp, color = LocalInk.current.dim) }
             } else if (entry.kind != EntryKind.FOLDER && prefs.hasPosition(entry.path)) {
-                Text("page ${prefs.lastPage(entry.path) + 1}", fontSize = 16.sp, color = Color.DarkGray)
+                Text("page ${prefs.lastPage(entry.path) + 1}", fontSize = 16.sp, color = LocalInk.current.dim)
             }
         }
         if (entry.ocr) Badge("OCR")
@@ -204,7 +203,7 @@ fun Badge(label: String) {
     Text(
         label,
         modifier = Modifier
-            .border(1.dp, Color.Black)
+            .border(1.dp, LocalInk.current.text)
             .padding(horizontal = 6.dp, vertical = 2.dp),
         fontSize = 14.sp,
     )

@@ -7,21 +7,36 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The app's screens, kept as a back stack. */
@@ -38,11 +53,13 @@ sealed interface Screen {
 
 class MainActivity : ComponentActivity() {
     private lateinit var prefs: Prefs
+    private lateinit var appearance: Appearance
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.install()
         prefs = Prefs(this)
+        appearance = Appearance(prefs)
 
         // Open the installed dictionaries once, up front, every language's;
         // the reader looks words up through whatever is open.
@@ -60,14 +77,49 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            WnsTheme {
-                // The app targets edge-to-edge; keep content clear of the
-                // status and navigation bars (the reader hides them).
-                Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
-                    App(prefs, onRequestAllFiles = ::requestAllFilesAccess)
+            val dark = appearance.isDark()
+            val brightness = appearance.brightness
+            SideEffect {
+                // Status bar icons that show against the theme's paper.
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
+                window.attributes = window.attributes.apply {
+                    screenBrightness = brightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+            }
+            CompositionLocalProvider(LocalAppearance provides appearance) {
+                WnsTheme(dark) {
+                    // The app targets edge-to-edge; keep content clear of the
+                    // status and navigation bars (the reader hides them). The
+                    // strips under the bars are painted too, or the window's
+                    // white would show there in the dark.
+                    Box(modifier = Modifier.fillMaxSize().background(LocalInk.current.paper)) {
+                        Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+                            App(prefs, onRequestAllFiles = ::requestAllFilesAccess)
+                        }
+                        BrightnessIndicator(appearance)
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * The volume keys step the screen light while a reader is open
+     * ([VolumeKeysSetBrightness]). Taken here, before any view sees them,
+     * so a focused WebView or text field can't swallow them first. Held
+     * down, the key repeats and keeps stepping.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> 1
+            KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> 0
+        }
+        if (direction != 0 && appearance.volumeKeysSetBrightness) {
+            if (event.action == KeyEvent.ACTION_DOWN) appearance.stepBrightness(direction, this)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun requestAllFilesAccess() {
@@ -111,29 +163,27 @@ private fun App(prefs: Prefs, onRequestAllFiles: () -> Unit) {
     }
 }
 
-/**
- * Black on white with no tinted surfaces: the Daylight's reflective
- * display has no colour worth relying on, and contrast is what reads.
- */
+/** The screen light's new level, shown for a moment after each volume-key step. */
 @Composable
-fun WnsTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = Color.Black,
-            onPrimary = Color.White,
-            secondary = Color.Black,
-            onSecondary = Color.White,
-            background = Color.White,
-            onBackground = Color.Black,
-            surface = Color.White,
-            onSurface = Color.Black,
-            surfaceVariant = Color.White,
-            onSurfaceVariant = Color.Black,
-            surfaceContainer = Color.White,
-            surfaceContainerHigh = Color.White,
-            surfaceContainerHighest = Color.White,
-            outline = Color.Black,
-        ),
-        content = content,
+private fun BoxScope.BrightnessIndicator(appearance: Appearance) {
+    var visible by remember { mutableStateOf(false) }
+    val nudges = appearance.brightnessNudges
+    LaunchedEffect(nudges) {
+        if (nudges == 0) return@LaunchedEffect
+        visible = true
+        delay(1200)
+        visible = false
+    }
+    if (!visible) return
+    val ink = LocalInk.current
+    Text(
+        "Light: ${brightnessLabel(appearance.brightness)}",
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 24.dp)
+            .background(ink.text)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        color = ink.paper,
+        fontSize = 18.sp,
     )
 }

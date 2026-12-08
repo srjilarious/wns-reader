@@ -152,7 +152,7 @@ fun CardFlow(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(LocalInk.current.paper)
             .pointerInput(Unit) { awaitEachGesture { do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed }) } },
     ) {
         when {
@@ -339,7 +339,7 @@ private fun PreviewView(
             "${prefs.ankiModel}  ·  deck ${prefs.ankiDeck}",
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             fontSize = 16.sp,
-            color = Color.DarkGray,
+            color = LocalInk.current.dim,
         )
         Column(
             modifier = Modifier
@@ -360,7 +360,7 @@ private fun PreviewView(
                                 contentScale = ContentScale.Fit,
                             )
                         } else {
-                            Text("(no picture)", fontSize = 17.sp, color = Color.DarkGray)
+                            Text("(no picture)", fontSize = 17.sp, color = LocalInk.current.dim)
                         }
                         "audio" -> Text(
                             when (audio) {
@@ -375,7 +375,7 @@ private fun PreviewView(
                         else -> Text(field.preview.ifEmpty { "—" }, fontSize = 17.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                HorizontalDivider(color = Color.LightGray)
+                HorizontalDivider(color = LocalInk.current.rule)
             }
         }
         problem?.let { Text(it, modifier = Modifier.padding(16.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold) }
@@ -532,7 +532,7 @@ private fun EditView(
             Text(
                 if (picking == Picking.END) "Now tap the last character." else "Tap the first character of what the card is about, then the last.",
                 fontSize = 16.sp,
-                color = Color.DarkGray,
+                color = LocalInk.current.dim,
             )
             SpanText(sentence, if (end > start) start until end else null, onCharTap = ::tap)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -561,7 +561,7 @@ private fun EditView(
                     }) { Text("Clear", fontSize = 16.sp) }
                 }
             }
-            HorizontalDivider(color = Color.LightGray)
+            HorizontalDivider(color = LocalInk.current.rule)
             EditField("Word", term, enabled = end > start) { term = it }
             EditField("Reading", reading, enabled = end > start) { reading = it }
             EditField("Grammar (gender, plural, principal parts)", grammar, enabled = end > start, singleLine = false) { grammar = it }
@@ -605,10 +605,11 @@ private fun SpanText(text: String, span: IntRange?, onCharTap: (Int) -> Unit) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val codepoints = text.codePointCount(0, text.length)
     fun utf16(cp: Int) = text.offsetByCodePoints(0, cp.coerceIn(0, codepoints))
+    val ink = LocalInk.current
     val annotated = buildAnnotatedString {
         append(text)
         if (span != null && !span.isEmpty()) {
-            addStyle(SpanStyle(background = Color(0xFFD8D8D8), textDecoration = TextDecoration.Underline), utf16(span.first), utf16(span.last + 1))
+            addStyle(SpanStyle(background = ink.shade, textDecoration = TextDecoration.Underline), utf16(span.first), utf16(span.last + 1))
         }
     }
     Text(

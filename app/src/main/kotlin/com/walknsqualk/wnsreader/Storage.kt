@@ -240,6 +240,21 @@ class Prefs(context: Context) {
 
     fun setFrequencyOrder(language: Language, value: String) = putString(key("frequency_order", language), value)
 
+    /** Light or dark screens ([Appearance] holds it as state). */
+    var themeMode: ThemeMode
+        get() = runCatching { ThemeMode.valueOf(string("theme_mode", ThemeMode.SYSTEM.name)) }.getOrDefault(ThemeMode.SYSTEM)
+        set(value) = putString("theme_mode", value.name)
+
+    /** Ebook pages in the app's theme or always sepia ([ebookPageInk]). */
+    var ebookPage: EbookPage
+        get() = runCatching { EbookPage.valueOf(string("ebook_page", EbookPage.THEME.name)) }.getOrDefault(EbookPage.THEME)
+        set(value) = putString("ebook_page", value.name)
+
+    /** The screen light set with the volume keys, 0..1, or null to follow the system ([Appearance]). */
+    var screenBrightness: Float?
+        get() = prefs.getFloat("screen_brightness", -1f).takeIf { it >= 0f }
+        set(value) = prefs.edit().putFloat("screen_brightness", value ?: -1f).apply()
+
     var showBubbleBoxes: Boolean
         get() = bool("show_boxes", true)
         set(value) = putBool("show_boxes", value)

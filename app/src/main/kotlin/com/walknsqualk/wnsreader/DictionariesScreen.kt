@@ -31,7 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -171,7 +170,7 @@ fun DictionariesScreen(prefs: Prefs, onBack: () -> Unit) {
                     }
                 }
 
-            HorizontalDivider(color = Color.Black)
+            HorizontalDivider(color = LocalInk.current.text)
             Section("Install")
             Text(
                 "Put Yomitan dictionary zips in ${Paths.dictionaryDownloads.absolutePath}: " +
@@ -201,13 +200,13 @@ fun DictionariesScreen(prefs: Prefs, onBack: () -> Unit) {
             }
 
             if (zips.isEmpty()) {
-                Text("No .zip files there yet.", fontSize = 18.sp, color = Color.DarkGray)
+                Text("No .zip files there yet.", fontSize = 18.sp, color = LocalInk.current.dim)
             }
             zips.forEach { zip ->
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(zip.name, fontSize = 18.sp)
-                        Text("%.1f MB".format(zip.length() / 1_048_576.0), fontSize = 15.sp, color = Color.DarkGray)
+                        Text("%.1f MB".format(zip.length() / 1_048_576.0), fontSize = 15.sp, color = LocalInk.current.dim)
                     }
                     OutlinedButton(onClick = { startInstall(zip) }, enabled = !installing) { Text("Install", fontSize = 18.sp) }
                 }

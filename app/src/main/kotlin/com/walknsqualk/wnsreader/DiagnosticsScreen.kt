@@ -23,7 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -91,7 +90,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         Text(value, fontSize = 18.sp, fontFamily = FontFamily.Monospace)
                     }
                 }
-                HorizontalDivider(color = Color.Black)
+                HorizontalDivider(color = LocalInk.current.text)
                 current.error?.let { Text("Native call failed: $it", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
                 current.checks.forEach { check ->
                     Column {

@@ -25,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -67,7 +66,7 @@ fun FoldersScreen(prefs: Prefs, onBack: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(root.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Text(root.path, fontSize = 16.sp, color = Color.DarkGray)
+                            Text(root.path, fontSize = 16.sp, color = LocalInk.current.dim)
                         }
                         if (roots.size > 1) {
                             TextButton(onClick = { save(roots.filterIndexed { j, _ -> j != i }) }) { ButtonLabel("Remove") }
@@ -79,7 +78,7 @@ fun FoldersScreen(prefs: Prefs, onBack: () -> Unit) {
                         onSelect = { language -> save(roots.mapIndexed { j, r -> if (j == i) r.copy(language = language) else r }) },
                     )
                 }
-                HorizontalDivider(color = Color.LightGray)
+                HorizontalDivider(color = LocalInk.current.rule)
             }
 
             Text("Add a folder", fontSize = 20.sp, fontWeight = FontWeight.Bold)

@@ -94,6 +94,14 @@ Everything gw-read reads from `read.conf.lua` is on Library › Settings.
 The AI instructions, the study level and the Anki settings are kept per
 language; the language picker above them chooses which one's are shown:
 
+- **Reading**: where the bubble panel goes, the OCR outlines, the theme
+  (Light, Dark or following Android's dark theme; "Dark"/"Light" in
+  either reader's top bar switches it mid-book, EPUB pages included,
+  manga pages untouched), whether ebook pages follow the theme or are
+  always sepia (brown on cream, for less contrast), and the screen light. In the readers the volume
+  keys step the screen light up and down, down to the backlight off; it's
+  the app's own level, so other apps keep the system's, and "Follow
+  system" here hands it back.
 - **AI**: provider, model and endpoint (blank means gw-read's default for
   the provider), API key (encrypted with an Android Keystore key), the
   instructions, whether to include the neighbouring bubbles and the book's

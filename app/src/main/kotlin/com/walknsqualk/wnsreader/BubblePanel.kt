@@ -49,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -421,7 +420,7 @@ private fun PanelContent(
             }
         }
         }
-        HorizontalDivider(color = Color.LightGray)
+        HorizontalDivider(color = LocalInk.current.rule)
 
         BubbleText(
             text = text,
@@ -435,7 +434,7 @@ private fun PanelContent(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 16.dp),
         )
-        HorizontalDivider(color = Color.Black)
+        HorizontalDivider(color = LocalInk.current.text)
 
         when (view) {
             PanelView.AI -> {
@@ -476,16 +475,16 @@ private fun PanelContent(
                 else -> Column(modifier = Modifier.weight(1f)) {
                     if (learning && word != null) {
                         FlowRow(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                            Text(word.term, modifier = Modifier.padding(start = 8.dp).weight(1f), fontSize = 16.sp, color = Color.DarkGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(word.term, modifier = Modifier.padding(start = 8.dp).weight(1f), fontSize = 16.sp, color = LocalInk.current.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             TextButton(onClick = { mark(true) }) { ButtonLabel("I know this", fontSize = 16) }
                             TextButton(onClick = { mark(false) }) { ButtonLabel("I don't", fontSize = 16) }
                         }
-                        HorizontalDivider(color = Color.LightGray)
+                        HorizontalDivider(color = LocalInk.current.rule)
                     }
                     LazyColumn {
                         itemsIndexed(current.groups) { i, group ->
                             WordEntry(group, expanded = i == focused, onClick = { focused = i })
-                            HorizontalDivider(color = Color.LightGray)
+                            HorizontalDivider(color = LocalInk.current.rule)
                         }
                     }
                 }
@@ -535,7 +534,7 @@ private fun SmallButton(label: String, enabled: Boolean = true, selected: Boolea
             fontSize = 17.sp,
             maxLines = 1,
             softWrap = false,
-            color = if (enabled) Color.Black else Color.LightGray,
+            color = if (enabled) LocalInk.current.text else LocalInk.current.rule,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             textDecoration = if (selected) TextDecoration.Underline else TextDecoration.None,
         )
@@ -578,7 +577,7 @@ private fun CompactHeader(
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         SmallButton("‹", enabled = position > 0, onClick = onPrevious)
-        if (position >= 0) Text("${position + 1}/$count", fontSize = 15.sp, color = Color.DarkGray, maxLines = 1, softWrap = false)
+        if (position >= 0) Text("${position + 1}/$count", fontSize = 15.sp, color = LocalInk.current.dim, maxLines = 1, softWrap = false)
         SmallButton("›", enabled = position >= 0 && position + 1 < count, onClick = onNext)
         SmallButton("Dictionary", selected = view == PanelView.DICTIONARY, onClick = onDictionary)
         if (aiEnabled) SmallButton(aiTabLabel, selected = view == PanelView.AI, onClick = onAi)
@@ -599,7 +598,7 @@ private fun CompactHeader(
                     item("Smaller text (A−)") { onTextScale(-10) }()
                     item("Larger text (A+)") { onTextScale(10) }()
                 }
-                HorizontalDivider(color = Color.LightGray)
+                HorizontalDivider(color = LocalInk.current.rule)
                 PanelSide.entries.forEach { s ->
                     item((if (s == side) "● " else "   ") + "Pin: ${s.label}") { onSideChange(s) }()
                 }
@@ -680,26 +679,26 @@ private fun AiView(
     ) {
         when (state) {
             AiState.Idle -> {}
-            AiState.Asking -> Text("Asking $label…", fontSize = 18.sp, color = Color.DarkGray)
+            AiState.Asking -> Text("Asking $label…", fontSize = 18.sp, color = LocalInk.current.dim)
             is AiState.Done -> when (val outcome = state.outcome) {
                 is AiOutcome.Answer -> {
                     Text(outcome.text, fontSize = 19.sp, lineHeight = 28.sp)
                     FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
-                        if (outcome.cached) Text("From the answer cache", fontSize = 15.sp, color = Color.DarkGray)
+                        if (outcome.cached) Text("From the answer cache", fontSize = 15.sp, color = LocalInk.current.dim)
                         TextButton(onClick = onAskAgain) { ButtonLabel("Ask again", fontSize = 16) }
                     }
                     chat.forEach { ChatTurnView(it) }
                     pending?.let {
                         Text("› $it", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("Asking $label…", fontSize = 17.sp, color = Color.DarkGray)
+                        Text("Asking $label…", fontSize = 17.sp, color = LocalInk.current.dim)
                     }
                     failure?.let { Text(it, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-                    HorizontalDivider(color = Color.LightGray)
+                    HorizontalDivider(color = LocalInk.current.rule)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = question,
                             onValueChange = { question = it },
-                            placeholder = { Text("Ask a follow-up about this…", color = Color.Gray) },
+                            placeholder = { Text("Ask a follow-up about this…", color = LocalInk.current.faint) },
                             enabled = pending == null,
                             textStyle = TextStyle(fontSize = 18.sp),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -723,7 +722,7 @@ private fun AiView(
 @Composable
 private fun ChatTurnView(turn: ChatTurn) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        HorizontalDivider(color = Color.LightGray)
+        HorizontalDivider(color = LocalInk.current.rule)
         Text("› ${turn.question}", fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(turn.answer, fontSize = 18.sp, lineHeight = 26.sp)
         turn.points.forEach { p ->
@@ -732,7 +731,7 @@ private fun ChatTurnView(turn: ChatTurn) {
                 Text(
                     if (p.note.isNotEmpty()) "${p.name} — ${p.note}" else p.name,
                     fontSize = 16.sp,
-                    color = Color.DarkGray,
+                    color = LocalInk.current.dim,
                 )
             }
         }
@@ -762,7 +761,7 @@ private fun QuizView(
     ) {
         when (state) {
             QuizState.Idle -> {}
-            QuizState.Asking -> Text("Asking $label for a question…", fontSize = 18.sp, color = Color.DarkGray)
+            QuizState.Asking -> Text("Asking $label for a question…", fontSize = 18.sp, color = LocalInk.current.dim)
             is QuizState.Failed -> {
                 Text(state.message, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Row {
@@ -791,13 +790,13 @@ private fun QuizView(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(width = if (picked == i || (picked != null && c.correct)) 2.dp else 1.dp, color = if (picked == null) Color.Gray else Color.Black)
+                            .border(width = if (picked == i || (picked != null && c.correct)) 2.dp else 1.dp, color = if (picked == null) LocalInk.current.faint else LocalInk.current.text)
                             .clickable(enabled = picked == null) { onPick(i) }
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("${i + 1}. $mark${c.text}", fontSize = 18.sp, color = if (picked != null && !c.correct && picked != i) Color.DarkGray else Color.Black)
-                        if (picked != null && c.why.isNotEmpty()) Text(c.why, fontSize = 16.sp, color = Color.DarkGray)
+                        Text("${i + 1}. $mark${c.text}", fontSize = 18.sp, color = if (picked != null && !c.correct && picked != i) LocalInk.current.dim else LocalInk.current.text)
+                        if (picked != null && c.why.isNotEmpty()) Text(c.why, fontSize = 16.sp, color = LocalInk.current.dim)
                     }
                 }
                 if (picked != null) {
@@ -810,7 +809,7 @@ private fun QuizView(
 
 @Composable
 private fun Hint(text: String) {
-    Text(text, modifier = Modifier.padding(16.dp), fontSize = 18.sp, color = Color.DarkGray)
+    Text(text, modifier = Modifier.padding(16.dp), fontSize = 18.sp, color = LocalInk.current.dim)
 }
 
 /**
@@ -836,18 +835,19 @@ private fun BubbleText(
     val shown = picking ?: highlight
     val codepoints = text.codePointCount(0, text.length)
     fun utf16(cp: Int) = text.offsetByCodePoints(0, cp.coerceIn(0, codepoints))
+    val ink = LocalInk.current
     val annotated = buildAnnotatedString {
         append(text)
         tokens.forEach { t ->
             val style = when (t.status) {
                 WordStatus.UNKNOWN -> SpanStyle(textDecoration = TextDecoration.Underline)
-                WordStatus.LEARNING -> SpanStyle(background = Color(0xFFEDEDED))
+                WordStatus.LEARNING -> SpanStyle(background = ink.tint)
                 WordStatus.KNOWN -> null
             }
             style?.let { addStyle(it, utf16(t.start), utf16(t.start + t.length)) }
         }
         if (shown != null && !shown.isEmpty()) {
-            addStyle(SpanStyle(background = Color(0xFFD8D8D8), textDecoration = TextDecoration.Underline), utf16(shown.first), utf16(shown.last + 1))
+            addStyle(SpanStyle(background = ink.shade, textDecoration = TextDecoration.Underline), utf16(shown.first), utf16(shown.last + 1))
         }
     }
     Text(
@@ -918,7 +918,7 @@ private fun WordEntry(group: WordGroup, expanded: Boolean, onClick: () -> Unit) 
             Text(group.headline, fontSize = 16.sp, maxLines = if (expanded) 4 else 1, overflow = TextOverflow.Ellipsis)
         }
         val meta = listOfNotNull(group.frequency?.let { "freq $it" }, group.reason?.let { "← $it" })
-        if (meta.isNotEmpty()) Text(meta.joinToString("   "), fontSize = 16.sp, color = Color.DarkGray)
+        if (meta.isNotEmpty()) Text(meta.joinToString("   "), fontSize = 16.sp, color = LocalInk.current.dim)
         if (group.tags.isNotEmpty()) Tags(group.tags)
 
         if (!expanded) {
@@ -937,7 +937,7 @@ private fun WordEntry(group: WordGroup, expanded: Boolean, onClick: () -> Unit) 
             }
         }
         if (group.spellings.isNotEmpty()) {
-            Text("Also written " + group.spellings.joinToString("、") { it.first }, fontSize = 16.sp, color = Color.DarkGray)
+            Text("Also written " + group.spellings.joinToString("、") { it.first }, fontSize = 16.sp, color = LocalInk.current.dim)
         }
     }
 }

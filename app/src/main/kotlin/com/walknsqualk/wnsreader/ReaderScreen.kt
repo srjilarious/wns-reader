@@ -141,6 +141,7 @@ fun ReaderScreen(path: String, prefs: Prefs, onBack: () -> Unit) {
         onDispose { book?.let { NativeCore.close(it.id) } }
     }
     FullScreen()
+    VolumeKeysSetBrightness()
 
     val current = book
     when {
@@ -464,9 +465,9 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Languag
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 24.dp)
-                    .background(Color.Black)
+                    .background(LocalInk.current.text)
                     .padding(horizontal = 20.dp, vertical = 10.dp),
-                color = Color.White,
+                color = LocalInk.current.paper,
                 fontSize = 18.sp,
             )
         }
@@ -507,7 +508,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Languag
 @Composable
 internal fun BoxScope.SidePanel(side: PanelSide, width: Dp, height: Dp, fullScreen: Boolean = false, panel: @Composable (Modifier) -> Unit) {
     val overlay = Modifier
-        .background(Color.White)
+        .background(LocalInk.current.paper)
         .pointerInput(Unit) { awaitEachGesture { do { val event = awaitPointerEvent() } while (event.changes.any { it.pressed }) } }
     if (fullScreen) {
         Column(modifier = overlay.fillMaxSize()) { panel(Modifier.weight(1f).fillMaxWidth()) }
@@ -516,18 +517,18 @@ internal fun BoxScope.SidePanel(side: PanelSide, width: Dp, height: Dp, fullScre
     when (side) {
         PanelSide.LEFT -> Row(modifier = overlay.width(width).fillMaxHeight().align(Alignment.CenterStart)) {
             panel(Modifier.weight(1f).fillMaxHeight())
-            VerticalDivider(color = Color.Black)
+            VerticalDivider(color = LocalInk.current.text)
         }
         PanelSide.RIGHT -> Row(modifier = overlay.width(width).fillMaxHeight().align(Alignment.CenterEnd)) {
-            VerticalDivider(color = Color.Black)
+            VerticalDivider(color = LocalInk.current.text)
             panel(Modifier.weight(1f).fillMaxHeight())
         }
         PanelSide.TOP -> Column(modifier = overlay.height(height).fillMaxWidth().align(Alignment.TopCenter)) {
             panel(Modifier.weight(1f).fillMaxWidth())
-            HorizontalDivider(color = Color.Black)
+            HorizontalDivider(color = LocalInk.current.text)
         }
         PanelSide.BOTTOM -> Column(modifier = overlay.height(height).fillMaxWidth().align(Alignment.BottomCenter)) {
-            HorizontalDivider(color = Color.Black)
+            HorizontalDivider(color = LocalInk.current.text)
             panel(Modifier.weight(1f).fillMaxWidth())
         }
     }
@@ -763,17 +764,18 @@ private fun ReaderChrome(
 ) {
     var slider by remember(index) { mutableFloatStateOf(index.toFloat()) }
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-        Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+        Column(modifier = Modifier.fillMaxWidth().background(LocalInk.current.paper)) {
             ScreenHeader(title, onBack, backLabel = "‹ Library", titleSize = 20) {
                 TextButton(onClick = onBookmarks) { ButtonLabel(if (bookmarkCount > 0) "Bookmarks ($bookmarkCount)" else "Bookmarks") }
                 TextButton(onClick = onToggleBoxes) { ButtonLabel(if (showBoxes) "Hide boxes" else "Show boxes") }
+                ThemeToggleButton()
             }
         }
         if (pageCount > 1) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.White)
+                    .background(LocalInk.current.paper)
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -806,7 +808,7 @@ internal fun BookmarkList(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(LocalInk.current.paper)
             .pointerInput(Unit) { awaitEachGesture { do { val event = awaitPointerEvent() } while (event.changes.any { it.pressed }) } },
     ) {
         ScreenHeader("Bookmarks", onBack = onClose)
@@ -815,7 +817,7 @@ internal fun BookmarkList(
                 emptyHint,
                 modifier = Modifier.padding(24.dp),
                 fontSize = 18.sp,
-                color = Color.DarkGray,
+                color = LocalInk.current.dim,
             )
             return@Column
         }
@@ -835,7 +837,7 @@ internal fun BookmarkList(
                     }
                     TextButton(onClick = { onDelete(mark) }) { Text("Delete", fontSize = 16.sp) }
                 }
-                HorizontalDivider(color = Color.LightGray)
+                HorizontalDivider(color = LocalInk.current.rule)
             }
         }
     }

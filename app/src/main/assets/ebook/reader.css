@@ -117,3 +117,63 @@ html.wns.wns-v svg[height$="%"] {
 .wns-hl-unknown {
   background: #000;
 }
+
+/* Dark: the app's theme (reader.js toggles `wns-dark`). The book's own
+   text and background colours are overridden, since a book that sets
+   black text would vanish on black; pictures keep theirs. The shading
+   uses screen instead of multiply, which keeps the text white under it.
+   The masks' and highlights' rules below outrank the catch-all by
+   specificity, so they keep their own backgrounds. */
+html.wns.wns-dark {
+  background: #000;
+}
+
+html.wns.wns-dark body,
+html.wns.wns-dark body *:not(img):not(svg):not(svg *):not(video) {
+  color: #fff !important;
+  background-color: transparent !important;
+  border-color: #666 !important;
+}
+
+html.wns.wns-dark #wns-mask-left,
+html.wns.wns-dark #wns-mask-right {
+  background: #000 !important;
+}
+
+html.wns.wns-dark .wns-hl-sel {
+  background: rgba(255, 255, 255, 0.33) !important;
+  mix-blend-mode: screen;
+}
+
+html.wns.wns-dark .wns-hl-learning {
+  background: rgba(255, 255, 255, 0.19) !important;
+  mix-blend-mode: screen;
+}
+
+html.wns.wns-dark .wns-hl-unknown {
+  background: #fff !important;
+}
+
+/* Sepia: Settings › Reading's softer page (SepiaInk in Theme.kt). The
+   book's colours are overridden as in dark, so it reads the same brown
+   on cream throughout. The light shading's multiply still works on
+   cream, so only the underline needs the page's ink. */
+html.wns.wns-sepia {
+  background: #f4ecd8;
+}
+
+html.wns.wns-sepia body,
+html.wns.wns-sepia body *:not(img):not(svg):not(svg *):not(video) {
+  color: #5b4636 !important;
+  background-color: transparent !important;
+  border-color: #b8a688 !important;
+}
+
+html.wns.wns-sepia #wns-mask-left,
+html.wns.wns-sepia #wns-mask-right {
+  background: #f4ecd8 !important;
+}
+
+html.wns.wns-sepia .wns-hl-unknown {
+  background: #5b4636 !important;
+}
