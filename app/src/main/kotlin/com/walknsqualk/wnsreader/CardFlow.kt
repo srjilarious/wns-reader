@@ -81,8 +81,8 @@ private enum class CardStage { CROP, PREVIEW, EDIT }
  * With no [page] (a card from an ebook) there is nothing to frame: the
  * picture field stays empty and the flow starts at the preview.
  *
- * "Edit…" on the preview opens [EditView]: the card's span in the
- * sentence, word, reading, meaning and AI notes can all be changed, and
+ * "Edit…" on the preview opens [EditView]: the sentence's text, the
+ * card's span in it, word, reading, meaning and AI notes can all be changed, and
  * the card is rendered again from them. [askDefine] is the AI fallback
  * for a selection the dictionary doesn't have; null when AI is off.
  * [onDone] also gets the word a word card ended up about, for the learner
@@ -421,6 +421,11 @@ private sealed interface SelectionLookup {
  * meaning; when there's none (a set phrase like 名の売れた), "Ask AI" asks
  * for a reading and meaning in context instead. Every field stays
  * editable either way. Clearing the span makes a sentence card.
+ *
+ * "Edit text" turns the sentence into a text field, for fixing what OCR
+ * got wrong (furigana read in with the kanji, say). The span follows the
+ * edit ([carrySpan]); an edit across one of its ends clears it. Only the
+ * card changes, not the page's OCR.
  */
 @Composable
 private fun EditView(
@@ -431,7 +436,8 @@ private fun EditView(
     onCancel: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val sentence = note.optString("sentence")
+    var sentence by remember { mutableStateOf(note.optString("sentence")) }
+    var editingText by remember { mutableStateOf(false) }
     val codepoints = sentence.codePointCount(0, sentence.length)
     var start by remember { mutableIntStateOf(note.optInt("span_start").coerceIn(0, codepoints)) }
     var end by remember { mutableIntStateOf(note.optInt("span_end").coerceIn(0, codepoints)) }
@@ -491,6 +497,24 @@ private fun EditView(
         }
     }
 
+    fun clearSpan() {
+        start = 0
+        end = 0
+        picking = Picking.START
+        lookup = SelectionLookup.None
+    }
+
+    fun editText(text: String) {
+        val carried = if (end > start) carrySpan(sentence, text, start, end) else null
+        sentence = text
+        if (carried != null) {
+            start = carried.first
+            end = carried.last + 1
+        } else {
+            clearSpan()
+        }
+    }
+
     fun tap(cp: Int) {
         if (picking == Picking.START) {
             start = cp
@@ -509,6 +533,7 @@ private fun EditView(
     fun apply() {
         val edited = JSONObject(note.toString())
         val word = end > start
+        edited.put("sentence", sentence)
         edited.put("kind", if (word) "word" else "sentence")
         edited.put("term", if (word) term.trim() else sentence)
         edited.put("reading", if (word) reading.trim() else "")
@@ -529,13 +554,35 @@ private fun EditView(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                if (picking == Picking.END) "Now tap the last character." else "Tap the first character of what the card is about, then the last.",
-                fontSize = 16.sp,
-                color = LocalInk.current.dim,
-            )
-            SpanText(sentence, if (end > start) start until end else null, onCharTap = ::tap)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    when {
+                        editingText -> "Fix the sentence's text. Done goes back to picking the span."
+                        picking == Picking.END -> "Now tap the last character."
+                        else -> "Tap the first character of what the card is about, then the last."
+                    },
+                    modifier = Modifier.weight(1f),
+                    fontSize = 16.sp,
+                    color = LocalInk.current.dim,
+                )
+                OutlinedButton(onClick = {
+                    editingText = !editingText
+                    picking = Picking.START
+                }) { Text(if (editingText) "Done" else "Edit text", fontSize = 16.sp) }
+            }
+            if (editingText) {
+                OutlinedTextField(
+                    value = sentence,
+                    onValueChange = ::editText,
+                    label = { Text("Sentence") },
+                    minLines = 2,
+                    textStyle = TextStyle(fontSize = 24.sp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                SpanText(sentence, if (end > start) start until end else null, onCharTap = ::tap)
+            }
+            if (!editingText) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     when (val l = lookup) {
                         SelectionLookup.None -> if (end > start) "Selected: ${selection()}" else "No span: a sentence card."
@@ -553,12 +600,7 @@ private fun EditView(
                     OutlinedButton(onClick = ::askAi, enabled = lookup != SelectionLookup.Asking) { Text("Ask AI", fontSize = 16.sp) }
                 }
                 if (end > start) {
-                    OutlinedButton(onClick = {
-                        start = 0
-                        end = 0
-                        picking = Picking.START
-                        lookup = SelectionLookup.None
-                    }) { Text("Clear", fontSize = 16.sp) }
+                    OutlinedButton(onClick = ::clearSpan) { Text("Clear", fontSize = 16.sp) }
                 }
             }
             HorizontalDivider(color = LocalInk.current.rule)
@@ -580,6 +622,33 @@ private fun EditView(
             Button(onClick = ::apply) { Text("Done", fontSize = 18.sp) }
         }
     }
+}
+
+/**
+ * The span `start until end` (codepoints) of [old], carried over to [new]
+ * after one edit of it: the edit is what lies between their common prefix
+ * and common suffix. An edit wholly before the span shifts it, one after
+ * leaves it, and one inside it (furigana removed from the word itself)
+ * grows or shrinks it. Null when the edit crosses one of the span's ends,
+ * or leaves it empty: there's no telling what the span should be then.
+ */
+internal fun carrySpan(old: String, new: String, start: Int, end: Int): IntRange? {
+    val a = old.codePoints().toArray()
+    val b = new.codePoints().toArray()
+    var prefix = 0
+    while (prefix < a.size && prefix < b.size && a[prefix] == b[prefix]) prefix++
+    var suffix = 0
+    while (suffix < a.size - prefix && suffix < b.size - prefix && a[a.size - 1 - suffix] == b[b.size - 1 - suffix]) suffix++
+    // The edit replaced old[prefix, changedEnd) with new[prefix, b.size - suffix).
+    val changedEnd = a.size - suffix
+    val delta = b.size - a.size
+    val carried = when {
+        changedEnd <= start -> (start + delta) until (end + delta)
+        prefix >= end -> start until end
+        prefix >= start && changedEnd <= end -> start until (end + delta)
+        else -> return null
+    }
+    return carried.takeIf { !it.isEmpty() }
 }
 
 @Composable
