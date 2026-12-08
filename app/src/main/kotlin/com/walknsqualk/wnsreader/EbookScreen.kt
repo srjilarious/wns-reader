@@ -189,6 +189,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
     var textZoom by remember { mutableIntStateOf(prefs.ebookTextZoom) }
     var margin by remember { mutableIntStateOf(prefs.ebookMargin(path)) }
     var panelScale by remember { mutableIntStateOf(prefs.panelTextScale) }
+    var panelFull by remember { mutableStateOf(prefs.panelFullScreen) }
     // A span chosen by press-and-hold, as codepoints of the selected
     // sentence: looked up exactly, instead of from a tapped character.
     var lookupSpan by remember { mutableStateOf<IntRange?>(null) }
@@ -386,6 +387,9 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
         }
     }
 
+    // Back closes the panel (full screen, it's a screen of its own) before
+    // it leaves the book.
+    BackHandler(enabled = selected != null && !showMarks && !showToc && card == null) { select(null) }
     BackHandler(enabled = showMarks || showToc) {
         showMarks = false
         showToc = false
@@ -393,7 +397,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val panelWidth = (maxWidth * PANEL_SHARE).coerceAtLeast(minOf(PANEL_MIN_WIDTH, maxWidth * PANEL_MAX_SHARE))
-        val panelHeight = (maxHeight * PANEL_SHARE).coerceAtLeast(minOf(PANEL_MIN_HEIGHT, maxHeight * PANEL_MAX_SHARE))
+        val panelHeight = panelHeightFor(maxWidth, maxHeight)
 
         fun turn(direction: Int) {
             select(null)
@@ -404,8 +408,11 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
         // reader.js lays it out again there with the selection in view.
         val panelOpen = selected != null && loaded != null
         val fitted = panelSide.fitting(maxWidth)
+        // Covering the screen, the panel hides the page rather than
+        // making room beside it, so the page is left as it is.
+        val covers = panelCovers(panelFull, fitted, maxHeight)
         val room = when {
-            !panelOpen -> Modifier
+            !panelOpen || covers -> Modifier
             fitted == PanelSide.LEFT -> Modifier.padding(start = panelWidth)
             fitted == PanelSide.RIGHT -> Modifier.padding(end = panelWidth)
             fitted == PanelSide.TOP -> Modifier.padding(top = panelHeight)
@@ -461,7 +468,7 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
                     language = language,
                 )
             }
-            SidePanel(fitted, panelWidth, panelHeight) { modifier ->
+            SidePanel(fitted, panelWidth, panelHeight, covers) { modifier ->
                 BubblePanel(
                     text = sentence,
                     position = sentenceIndex,
@@ -529,6 +536,17 @@ private fun Ebook(book: EpubInfo, path: String, prefs: Prefs, language: Language
                     onTextScale = { delta ->
                         panelScale = (panelScale + delta).coerceIn(40, 200)
                         prefs.panelTextScale = panelScale
+                    },
+                    fullScreen = covers,
+                    // Null when the screen is too short for anything but full
+                    // screen: there'd be nothing to switch to.
+                    onFullScreen = if (covers && !panelFull) {
+                        null
+                    } else {
+                        {
+                            panelFull = it
+                            prefs.panelFullScreen = it
+                        }
                     },
                     onWordChange = { range -> word = range?.let { sentenceIndex to it } },
                 )

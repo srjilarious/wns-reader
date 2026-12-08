@@ -184,6 +184,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Languag
     var showBoxes by remember { mutableStateOf(prefs.showBubbleBoxes) }
     var panelSide by remember { mutableStateOf(prefs.panelSide) }
     var panelScale by remember { mutableIntStateOf(prefs.panelTextScale) }
+    var panelFull by remember { mutableStateOf(prefs.panelFullScreen) }
     // The card being made, over everything else, and the note shown after.
     var card by remember { mutableStateOf<Pair<JSONObject, Block>?>(null) }
     // The term the card in progress is for (null for a sentence card) and
@@ -277,6 +278,9 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Languag
     val markHere = selected?.let { block -> shown?.let { p -> marks.firstOrNull { it.page == index && it.blockIn(p.text) == block } } }
 
     BackHandler(enabled = showMarks) { showMarks = false }
+    // Back closes the panel (full screen, it's a screen of its own) before
+    // it leaves the book. Declared after, so the bookmark list goes first.
+    BackHandler(enabled = selected != null && !showMarks) { select(null) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // The panel lies over the page, pinned to whichever edge the user
@@ -286,12 +290,13 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Languag
         // A share of the screen, but never so little the panel can't
         // hold its buttons, nor so much it hides the page.
         val panelWidth = (maxWidth * PANEL_SHARE).coerceAtLeast(minOf(PANEL_MIN_WIDTH, maxWidth * PANEL_MAX_SHARE))
-        val panelHeight = (maxHeight * PANEL_SHARE).coerceAtLeast(minOf(PANEL_MIN_HEIGHT, maxHeight * PANEL_MAX_SHARE))
+        val panelHeight = panelHeightFor(maxWidth, maxHeight)
+        val covers = panelCovers(panelFull, panelSide.fitting(maxWidth), maxHeight)
         val viewW = constraints.maxWidth.toFloat()
         val viewH = constraints.maxHeight.toFloat()
         val panelW = with(LocalDensity.current) { panelWidth.toPx() }
         val panelH = with(LocalDensity.current) { panelHeight.toPx() }
-        val uncovered = if (bubble == null) {
+        val uncovered = if (bubble == null || covers) {
             null
         } else {
             when (panelSide.fitting(maxWidth)) {
@@ -360,6 +365,17 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Languag
                         panelScale = (panelScale + delta).coerceIn(40, 200)
                         prefs.panelTextScale = panelScale
                     },
+                    fullScreen = covers,
+                    // Null when the screen is too short for anything but full
+                    // screen: there'd be nothing to switch to.
+                    onFullScreen = if (covers && !panelFull) {
+                        null
+                    } else {
+                        {
+                            panelFull = it
+                            prefs.panelFullScreen = it
+                        }
+                    },
                     aiEnabled = prefs.aiEnabled,
                     aiLabel = prefs.provider().label,
                     bookmarked = markHere != null,
@@ -413,7 +429,7 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Languag
                     modifier = modifier,
                 )
             }
-            SidePanel(panelSide.fitting(maxWidth), panelWidth, panelHeight, panel)
+            SidePanel(panelSide.fitting(maxWidth), panelWidth, panelHeight, covers, panel)
         }
 
         if (chrome) {
@@ -489,10 +505,14 @@ private fun Reader(book: BookInfo, path: String, prefs: Prefs, language: Languag
  * every touch that lands on it, so none reach the page underneath.
  */
 @Composable
-internal fun BoxScope.SidePanel(side: PanelSide, width: Dp, height: Dp, panel: @Composable (Modifier) -> Unit) {
+internal fun BoxScope.SidePanel(side: PanelSide, width: Dp, height: Dp, fullScreen: Boolean = false, panel: @Composable (Modifier) -> Unit) {
     val overlay = Modifier
         .background(Color.White)
         .pointerInput(Unit) { awaitEachGesture { do { val event = awaitPointerEvent() } while (event.changes.any { it.pressed }) } }
+    if (fullScreen) {
+        Column(modifier = overlay.fillMaxSize()) { panel(Modifier.weight(1f).fillMaxWidth()) }
+        return
+    }
     when (side) {
         PanelSide.LEFT -> Row(modifier = overlay.width(width).fillMaxHeight().align(Alignment.CenterStart)) {
             panel(Modifier.weight(1f).fillMaxHeight())
@@ -519,6 +539,25 @@ internal fun BoxScope.SidePanel(side: PanelSide, width: Dp, height: Dp, panel: @
  * [PANEL_MAX_SHARE].
  */
 internal const val PANEL_SHARE = 0.42f
+
+/** On a narrow screen (a phone), the panel takes more of the height: its definitions need the room. */
+internal const val PANEL_SHARE_NARROW = 0.58f
+
+/** The panel's height when it's at the top or bottom of a screen [width] by [height]. */
+internal fun panelHeightFor(width: Dp, height: Dp): Dp {
+    val share = if (width < NARROW) PANEL_SHARE_NARROW else PANEL_SHARE
+    return (height * share).coerceAtLeast(minOf(PANEL_MIN_HEIGHT, height * PANEL_MAX_SHARE))
+}
+
+/**
+ * Whether the panel covers the screen: when the reader asked for that,
+ * or when it would sit above or below a page too short for it to be any
+ * use beside (a phone held sideways).
+ */
+internal fun panelCovers(asked: Boolean, side: PanelSide, height: Dp): Boolean =
+    asked || ((side == PanelSide.TOP || side == PanelSide.BOTTOM) && height < PANEL_FULL_BELOW)
+
+internal val PANEL_FULL_BELOW = 520.dp
 
 /**
  * Where the panel goes on a screen [width] wide: where it's pinned, except

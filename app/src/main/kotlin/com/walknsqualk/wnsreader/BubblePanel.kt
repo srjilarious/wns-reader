@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -135,6 +137,8 @@ fun BubblePanel(
     lookupSpan: IntRange? = null,
     textScale: Float = 1f,
     onTextScale: ((delta: Int) -> Unit)? = null,
+    fullScreen: Boolean = false,
+    onFullScreen: ((Boolean) -> Unit)? = null,
     onWordChange: (IntRange?) -> Unit = {},
 ) {
     // Every size in the panel is in sp, so scaling the font scale scales
@@ -144,7 +148,7 @@ fun BubblePanel(
         PanelContent(
             text, position, count, side, aiEnabled, aiLabel, bookmarked, restore, learning, studying, where, language,
             askAi, askQuiz, askFollowUp, onStudyChange, onSideChange, onAddCard, onToggleBookmark, onPrevious, onNext, onClose,
-            modifier, unit, lookupAt, lookupSpan, onTextScale, onWordChange,
+            modifier, unit, lookupAt, lookupSpan, onTextScale, fullScreen, onFullScreen, onWordChange,
         )
     }
 }
@@ -178,6 +182,8 @@ private fun PanelContent(
     lookupAt: Int?,
     lookupSpan: IntRange?,
     onTextScale: ((delta: Int) -> Unit)?,
+    fullScreen: Boolean,
+    onFullScreen: ((Boolean) -> Unit)?,
     onWordChange: (IntRange?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -331,9 +337,40 @@ private fun PanelContent(
         onAddCard(request)
     }
 
-    Column(modifier = modifier) {
-        // A flow, not a row: with the panel's text made large, or on a
-        // phone, the buttons wrap rather than squeeze.
+    // A narrow panel (a phone) keeps its header to about one line, with the
+    // less-used actions in a menu, and the text short, so the definitions
+    // get the room.
+    BoxWithConstraints(modifier = modifier) {
+    val compact = maxWidth < NARROW
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (compact) {
+            CompactHeader(
+                position = position,
+                count = count,
+                view = view,
+                aiEnabled = aiEnabled,
+                aiTabLabel = if (studying && ai == AiState.Idle) "Quiz" else "AI",
+                canCard = word != null || aiAnswer != null,
+                bookmarked = bookmarked,
+                learning = learning,
+                studying = studying,
+                side = side,
+                fullScreen = fullScreen,
+                onPrevious = onPrevious,
+                onNext = onNext,
+                onDictionary = { view = PanelView.DICTIONARY },
+                onAi = ::openAi,
+                onCard = ::addCard,
+                onBookmark = { onToggleBookmark(word?.term, if (word != null) current.start else 0) },
+                onStudyChange = onStudyChange,
+                onSideChange = onSideChange,
+                onTextScale = onTextScale,
+                onFullScreen = onFullScreen,
+                onClose = onClose,
+            )
+        } else {
+        // A flow, not a row: with the panel's text made large, the
+        // buttons wrap rather than squeeze.
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -379,6 +416,10 @@ private fun PanelContent(
                 TextButton(onClick = { onTextScale(-10) }) { Text("A−", fontSize = 16.sp) }
                 TextButton(onClick = { onTextScale(10) }) { Text("A+", fontSize = 18.sp) }
             }
+            if (onFullScreen != null) {
+                TextButton(onClick = { onFullScreen(!fullScreen) }) { ButtonLabel(if (fullScreen) "Smaller panel" else "Full screen") }
+            }
+        }
         }
         HorizontalDivider(color = Color.LightGray)
 
@@ -388,10 +429,11 @@ private fun PanelContent(
             tokens = tokens,
             onCharTap = ::lookUp,
             onSpanSelect = ::lookUpSpan,
+            compact = compact,
             modifier = Modifier
-                .heightIn(max = 220.dp)
+                .heightIn(max = if (compact && !fullScreen) 110.dp else 220.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 16.dp),
         )
         HorizontalDivider(color = Color.Black)
 
@@ -450,6 +492,7 @@ private fun PanelContent(
             }
         }
     }
+    }
 }
 
 /** [range] of codepoints as a String slice, clamped to the text. */
@@ -470,6 +513,102 @@ private fun ViewTab(label: String, selected: Boolean, onClick: () -> Unit) {
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             textDecoration = if (selected) TextDecoration.Underline else TextDecoration.None,
         )
+    }
+}
+
+/**
+ * A button for the compact header: just its label and a little padding,
+ * without a TextButton's 58dp minimum width, so the header fits a phone
+ * on one line.
+ */
+@Composable
+private fun SmallButton(label: String, enabled: Boolean = true, selected: Boolean = false, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = 17.sp,
+            maxLines = 1,
+            softWrap = false,
+            color = if (enabled) Color.Black else Color.LightGray,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            textDecoration = if (selected) TextDecoration.Underline else TextDecoration.None,
+        )
+    }
+}
+
+/**
+ * The panel's header on a phone: previous/next with the position between
+ * them, the Dictionary and AI tabs, + Card, a "⋯" menu with everything
+ * else, and close, on as few lines as fit.
+ */
+@Composable
+private fun CompactHeader(
+    position: Int,
+    count: Int,
+    view: PanelView,
+    aiEnabled: Boolean,
+    aiTabLabel: String,
+    canCard: Boolean,
+    bookmarked: Boolean,
+    learning: Boolean,
+    studying: Boolean,
+    side: PanelSide,
+    fullScreen: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onDictionary: () -> Unit,
+    onAi: () -> Unit,
+    onCard: () -> Unit,
+    onBookmark: () -> Unit,
+    onStudyChange: (Boolean) -> Unit,
+    onSideChange: (PanelSide) -> Unit,
+    onTextScale: ((Int) -> Unit)?,
+    onFullScreen: ((Boolean) -> Unit)?,
+    onClose: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        SmallButton("‹", enabled = position > 0, onClick = onPrevious)
+        if (position >= 0) Text("${position + 1}/$count", fontSize = 15.sp, color = Color.DarkGray, maxLines = 1, softWrap = false)
+        SmallButton("›", enabled = position >= 0 && position + 1 < count, onClick = onNext)
+        SmallButton("Dictionary", selected = view == PanelView.DICTIONARY, onClick = onDictionary)
+        if (aiEnabled) SmallButton(aiTabLabel, selected = view == PanelView.AI, onClick = onAi)
+        SmallButton("+ Card", enabled = canCard, onClick = onCard)
+        Box {
+            SmallButton("⋯") { menu = true }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                fun item(label: String, action: () -> Unit) = @Composable {
+                    DropdownMenuItem(text = { Text(label, fontSize = 18.sp) }, onClick = {
+                        menu = false
+                        action()
+                    })
+                }
+                item(if (bookmarked) "★ Remove bookmark" else "☆ Bookmark", onBookmark)()
+                if (learning) item(if (studying) "Study mode: turn off" else "Study mode: turn on") { onStudyChange(!studying) }()
+                if (onFullScreen != null && !fullScreen) item("Full screen") { onFullScreen(true) }()
+                if (onTextScale != null) {
+                    item("Smaller text (A−)") { onTextScale(-10) }()
+                    item("Larger text (A+)") { onTextScale(10) }()
+                }
+                HorizontalDivider(color = Color.LightGray)
+                PanelSide.entries.forEach { s ->
+                    item((if (s == side) "● " else "   ") + "Pin: ${s.label}") { onSideChange(s) }()
+                }
+            }
+        }
+        // Out in the header, not in the menu: full screen, it's the way
+        // back to seeing the page.
+        if (onFullScreen != null && fullScreen) SmallButton("Smaller") { onFullScreen(false) }
+        SmallButton("✕", onClick = onClose)
     }
 }
 
@@ -689,6 +828,7 @@ private fun BubbleText(
     onCharTap: (Int) -> Unit,
     onSpanSelect: (IntRange) -> Unit,
     modifier: Modifier,
+    compact: Boolean = false,
 ) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     // Press and hold, then drag: the span being chosen, shown as it grows.
@@ -712,8 +852,8 @@ private fun BubbleText(
     }
     Text(
         annotated,
-        fontSize = 30.sp,
-        lineHeight = 46.sp,
+        fontSize = if (compact) 24.sp else 30.sp,
+        lineHeight = if (compact) 36.sp else 46.sp,
         onTextLayout = { layout = it },
         modifier = modifier
             .pointerInput(text) {

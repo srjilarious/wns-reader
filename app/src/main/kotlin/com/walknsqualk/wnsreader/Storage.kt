@@ -225,6 +225,11 @@ class Prefs(context: Context) {
         get() = int("panel_text_scale", 100)
         set(value) = putInt("panel_text_scale", value)
 
+    /** The bubble panel covers the whole screen (closed to get back to the page) instead of sitting beside it. */
+    var panelFullScreen: Boolean
+        get() = bool("panel_full_screen", false)
+        set(value) = putBool("panel_full_screen", value)
+
     /** "auto" (the book's own writing mode), "vertical" or "horizontal", per book. */
     fun ebookLayout(bookPath: String): String = string("epub_layout:$bookPath", "auto")
 
